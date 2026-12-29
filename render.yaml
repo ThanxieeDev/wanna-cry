@@ -1,0 +1,71 @@
+services:
+  - type: web
+    name: wanna-cry-thanxiee-api
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev --no-audit --no-fund && npm run check && npm test && npm run build:release && npm prune --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 24
+      - key: WEB_CONCURRENCY
+        value: 1
+      - key: MAX_SESSIONS
+        value: 2
+      - key: BOT_ENABLED
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_AUTH_TABLE
+        value: whatsapp_auth
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: thanxiee-assets
+      - key: AUTH_ENCRYPTION_KEY
+        sync: false
+      - key: VIP_CODE_PEPPER
+        sync: false
+      - key: OWNER_NUMBER
+        sync: false
+      - key: PREFIX
+        value: "."
+      - key: LOG_LEVEL
+        value: info
+      - key: OWNER_AUTH_USER_IDS
+        sync: false
+      - key: DASHBOARD_ORIGIN
+        sync: false
+      - key: PAIRING_CODE
+        value: THANXIEE
+      - key: AI_PROVIDER
+        value: openrouter
+      - key: AI_BASE_URL
+        value: https://openrouter.ai/api/v1
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: openrouter/free
+      - key: AI_VISION_MODEL
+        sync: false
+      - key: AI_REQUEST_TIMEOUT_MS
+        value: 30000
+      - key: MEDIA_PROVIDER_URL
+        sync: false
+      - key: MEDIA_PROVIDER_TOKEN
+        sync: false
+      - key: MEDIA_PROVIDER_AUTH_SCHEME
+        value: Api-Key
+      - key: MEDIA_ALLOWED_DOWNLOAD_HOSTS
+        sync: false
+      - key: MEDIA_EXTENDED_PROVIDER_URL
+        sync: false
+      - key: MEDIA_EXTENDED_PROVIDER_TOKEN
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: GOOGLE_SAFE_BROWSING_API_KEY
+        sync: false
+      - key: VIRUSTOTAL_API_KEY
+        sync: false

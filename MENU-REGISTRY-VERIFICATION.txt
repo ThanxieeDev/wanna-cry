@@ -1,0 +1,12 @@
+WANNA-CRY THANXIEE v20.3.0 — MENU / REGISTRY VERIFICATION
+
+Public catalogue names: 530 unique commands across 53 sections.
+Public concrete handlers: 530.
+Public pending entries: 0.
+Full runtime registry: 637 names.
+Full runtime concrete handlers: 637.
+Full runtime pending handlers: 0.
+Hidden/private Shadow Enforcement handlers: 26 (not shown in public menus).
+Automated local tests: 126 passing.
+
+All catalogue names resolve to concrete handlers; no public menu entry is marked PENDING. Some provider-backed commands remain dependent on credentials and external services. Concrete registration is not an end-to-end provider or live WhatsApp test. See ADVANCED-MEDIA-SECURITY-SETUP.md and COMMAND-IMPLEMENTATION-STATUS.md for exact dependencies and release gates.

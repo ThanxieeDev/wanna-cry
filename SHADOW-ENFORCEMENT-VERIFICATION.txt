@@ -1,0 +1,39 @@
+WANNA-CRY THANXIEE v20.3.0 — SHADOW ENFORCEMENT VERIFICATION
+Date: 2026-12-25
+
+Implemented handlers: 26 / 26
+Pending hidden/private Shadow Enforcement handlers: 0
+
+Implemented modules:
+- Persistent reports and investigations
+- Case listing, case files, status updates and private case export
+- Watchlist and moderator flags
+- Threat assessment and explainable risk scoring
+- Trusted/untrusted member controls
+- Timed virtual mute, temporary ban, permanent group ban and blacklist
+- Paired-bot-account global restriction list
+- Confirmation-gated bulk ban/unban (maximum five explicit mentions)
+- Case-based enforcement and amnesty
+- Automatic risk safeguards limited to virtual mute
+- Enforcement checks on participant join events and subsequent group messages
+
+Security and scope:
+- Commands remain hidden from public menus.
+- Existing VIP/owner authorization flags remain in place.
+- Group operations require group administrator rights; member removal also requires bot administrator rights.
+- Group state is session-scoped and stored in the existing Supabase bot_group_settings table.
+- Global restrictions are scoped to the paired WhatsApp bot account.
+- Case files, report lists, watchlists, risk summaries and exports are delivered privately to the requesting moderator.
+- Bulk moderation requires explicit confirmation and validates all targets before taking action.
+- Automatic safeguards never auto-remove group members.
+
+Checks:
+- npm run check: PASS
+- npm test: PASS (113 tests)
+- Focused Shadow Enforcement tests: PASS (11 tests)
+
+Limitations:
+- These are source/unit-test results, not a live WhatsApp or Supabase certification.
+- Restrictions that rely on WhatsApp group-admin actions only work while the bot is online and retains admin rights.
+- A global restriction is checked when a member joins or sends a subsequent message in a group where the paired bot account is present.
+- The overall project now has concrete handlers for all 530 public catalogue commands; provider-backed commands still require configuration and live integration tests.

@@ -1,0 +1,52 @@
+# Persistence and free-hosting plan
+
+## Selected primary storage: Supabase Free
+
+The bot uses the existing Supabase project as the durable source of truth for:
+
+- Encrypted, per-account Baileys authentication rows.
+- Session ownership, lease records, online/offline history and lifecycle state.
+- Per-account preferences, group settings, contacts and reminders.
+- VIP access records and dashboard Chat Centre data.
+- A private Storage bucket for saved media, generated images, bot assets and session-scoped sticker collections.
+
+The application never relies on Render's local filesystem for WhatsApp credentials or durable user data. Auth rows are encrypted with `AUTH_ENCRYPTION_KEY` before they are written to Supabase. The service-role key and encryption key are server-only secrets and must never be placed in Vercel browser variables.
+
+Current Supabase Free quotas shown on its pricing page are 500 MB database, 1 GB file storage, 5 GB egress and 5 GB cached egress. Free projects can pause after one week of inactivity and the Free plan does not include automatic database backups. Keep an encrypted off-platform backup and monitor usage; these limits are suitable for an early test deployment, not an unlimited production guarantee.
+
+## Render Free limitations
+
+The current Render Blueprint uses a Free web service and sets `MAX_SESSIONS=2` as a cautious initial capacity. Free web services spin down after 15 minutes without inbound HTTP requests or inbound WebSocket messages. A Baileys connection from the bot to WhatsApp is outbound, so it does not by itself guarantee that Render keeps the service awake. The next request can take about a minute to wake the service.
+
+Render Free also has an ephemeral filesystem: local files are lost on restarts, redeploys and spin-down. Free web services cannot attach persistent disks, scale to multiple instances, or run background workers/cron jobs. Therefore:
+
+- Do not save Baileys credentials to local disk.
+- Do not claim always-online behavior on Render Free.
+- Use Supabase for durable state and private object storage.
+- Keep the session cap conservative and test memory with real paired accounts.
+- For dependable 24/7 WhatsApp sessions, move the bot to an always-on host when a suitable budget is available.
+
+Render Free Postgres is not selected as the primary database; its free database instances expire after 30 days and do not provide backups.
+
+## Optional independent object backup: Backblaze B2
+
+Backblaze B2 offers an S3-compatible object-storage API and advertises 10 GB of free storage with no credit card required to start. It is suitable as a second copy of user media, generated assets and encrypted backup archives. It is not a replacement for the transactional Supabase Postgres database or the live WhatsApp auth store.
+
+When enabled, configure `B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET`, `B2_KEY_ID`, and `B2_APPLICATION_KEY` as Render server-side secrets. Keep the bucket private and create a restricted application key for that bucket only. Do not place B2 keys in the dashboard or browser environment. If B2 is not configured, the bot continues using Supabase Storage only.
+
+B2 is an optional independent copy; it does not by itself back up Supabase Postgres. Database exports must be encrypted and backed up separately. Free-tier quotas and availability can change, so monitor usage and verify restore procedures.
+
+## Firebase decision
+
+Firebase Firestore can be considered later for a separate document-oriented feature, but adding it now would duplicate session, ownership and reminder state already handled by Supabase. Firestore has a limited Spark free quota, but Firebase Cloud Storage for new default buckets requires the Blaze pay-as-you-go plan, so it is not selected as the no-card file-storage solution. Keep Supabase as the single source of truth until a measured need justifies another provider.
+
+## Backup procedure
+
+Supabase Free does not include automatic database backups. Before production use, export the Supabase database and Storage objects on a schedule, encrypt the export, keep at least one copy outside the Supabase project, and store `AUTH_ENCRYPTION_KEY` separately in a secure password manager. A database backup without the encryption key cannot restore WhatsApp sessions. Never commit `.env`, raw auth data, service-role keys or unencrypted backups to GitHub.
+
+## Scaling path
+
+1. Start with one Render Free web service, Supabase Free and a two-session cap for integration testing only.
+2. Measure RAM, reconnect stability, Supabase database/storage usage and message throughput with multiple accounts.
+3. If the service sleeps or exceeds free quotas, move to an always-on service and a backup plan before adding more paired accounts.
+4. Add a second storage provider only for a concrete need (for example, separate immutable backups), not as a second live source of truth.

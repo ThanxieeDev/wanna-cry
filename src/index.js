@@ -1,0 +1,400 @@
+'use strict';
+require('dotenv').config();
+const express = require('express');
+const pino = require('pino');
+const { createClient } = require('@supabase/supabase-js');
+const { restoreSessions, startPairing, resumeSession, listSessions, listSessionEvents, claimSession, setSessionClaimToken, listSessionsForOwner, stopSession, stopAllSessions, sendMessageToNumber, sessionSummary } = require('./session-manager');
+const { createVipStore } = require('./storage/vip-security');
+const { requestAIResponse, isAIConfigured, getAIConfig } = require('./ai-provider');
+const vipStore = createVipStore();
+const authVerifier = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const ownerUserIds = new Set(String(process.env.OWNER_AUTH_USER_IDS || '').split(',').map(v => v.trim()).filter(Boolean));
+
+const app = express();
+app.use(express.json({ limit: '16kb' }));
+const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+const allowedDashboardOrigins = String(process.env.DASHBOARD_ORIGIN || '').split(',').map(v => v.trim()).filter(Boolean);
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && allowedDashboardOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  }
+  if (req.method === 'OPTIONS') return res.sendStatus(origin && allowedDashboardOrigins.includes(origin) ? 204 : 403);
+  next();
+});
+app.get('/', (_req, res) => res.json({ name: 'WANNA CRY', service: 'WhatsApp bot', status: 'running' }));
+app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 'WANNA-CRY THANXIEE', sessions: sessionSummary(), uptimeSeconds: Math.floor(process.uptime()) }));
+async function requireAuth(req, res, next) {
+  const authorization = String(req.get('authorization') || '');
+  const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return res.status(401).json({ error: 'Sign in to access this feature.' });
+  try {
+    const { data, error } = await authVerifier.auth.getUser(token);
+    if (error || !data?.user) return res.status(401).json({ error: 'Your session has expired. Sign in again.' });
+    req.user = data.user;
+    next();
+  } catch (error) {
+    logger.error({ err: error }, 'Authentication verification failed');
+    res.status(503).json({ error: 'Authentication service temporarily unavailable.' });
+  }
+}
+function requireOwner(req, res, next) {
+  if (!req.user || !ownerUserIds.has(req.user.id)) return res.status(403).json({ error: 'Owner access required.' });
+  next();
+}
+// Public pairing is deliberately limited: WhatsApp ownership is verified by WhatsApp's
+// own linked-device flow, while IP and phone limits prevent trivial resource abuse.
+const pairingAttempts = new Map();
+const pairingPhoneAttempts = new Map();
+function pairingRateLimit(req, res, next) {
+  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
+  const now = Date.now();
+  const entry = pairingAttempts.get(ip) || { count: 0, resetAt: now + 60 * 60 * 1000 };
+  if (entry.resetAt <= now) { entry.count = 0; entry.resetAt = now + 60 * 60 * 1000; }
+  if (entry.count >= 5) return res.status(429).json({ error: 'Pairing limit reached. Try again in about an hour.' });
+  entry.count += 1; pairingAttempts.set(ip, entry);
+  const phone = String(req.body?.phoneNumber || '').replace(/\D/g, '');
+  if (phone.length >= 8 && phone.length <= 15) {
+    const phoneEntry = pairingPhoneAttempts.get(phone) || { count: 0, resetAt: now + 24 * 60 * 60 * 1000 };
+    if (phoneEntry.resetAt <= now) { phoneEntry.count = 0; phoneEntry.resetAt = now + 24 * 60 * 60 * 1000; }
+    if (phoneEntry.count >= 3) return res.status(429).json({ error: 'This number has reached its pairing limit. Try again tomorrow.' });
+    phoneEntry.count += 1; pairingPhoneAttempts.set(phone, phoneEntry);
+  }
+  if (pairingAttempts.size > 5000) for (const [key, value] of pairingAttempts) if (value.resetAt <= now) pairingAttempts.delete(key);
+  if (pairingPhoneAttempts.size > 10000) for (const [key, value] of pairingPhoneAttempts) if (value.resetAt <= now) pairingPhoneAttempts.delete(key);
+  next();
+}
+app.post('/api/pairing/start', pairingRateLimit, async (req, res) => {
+  try {
+    const phone = String(req.body?.phoneNumber || '').replace(/\D/g, '');
+    if (phone.length < 8 || phone.length > 15) return res.status(400).json({ error: 'Enter a valid international number including country code.' });
+    const result = await startPairing(phone);
+    const claimToken = require('node:crypto').randomBytes(32).toString('base64url');
+    const claimHash = require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
+    const prepared = await setSessionClaimToken(result.sessionId, claimHash);
+    if (!prepared) {
+      await stopSession(result.sessionId, true).catch(cleanupError => logger.error({ err: cleanupError, sessionId: result.sessionId }, 'Unclaimable pairing cleanup failed'));
+      throw new Error('Pairing could not be securely linked to an account. Please retry.');
+    }
+    res.status(201).json({ sessionId: result.sessionId, pairingCode: result.pairingCode, claimToken, instructions: 'Open WhatsApp → Linked devices → Link a device → Link with phone number instead, then enter this code. Sign in to your dashboard to attach this session to your account.' });
+  } catch (error) {
+    logger.warn({ err: error }, 'WhatsApp pairing request failed');
+    res.status(409).json({ error: error.message || 'Could not start pairing. Please retry.' });
+  }
+});
+
+// Authenticated dashboard Chat Centre API. All queries are scoped to the signed-in user.
+const db = authVerifier;
+app.get('/api/chat/users', requireAuth, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').replace(/[^a-z0-9 _-]/gi, '').trim().slice(0, 50);
+    if (q.length < 2) return res.json({ users: [] });
+    const { data, error } = await db.from('chat_profiles').select('user_id,display_name,username').or(`display_name.ilike.%${q}%,username.ilike.%${q}%`).neq('user_id', req.user.id).limit(20);
+    if (error) throw error;
+    res.json({ users: data || [] });
+  } catch (error) { logger.error({ err: error }, 'Chat user search failed'); res.status(503).json({ error: 'User search is temporarily unavailable.' }); }
+});
+app.get('/api/chat/conversations', requireAuth, async (req, res) => {
+  try {
+    const { data: memberships, error: membershipError } = await db.from('chat_members').select('conversation_id,role,joined_at').eq('user_id', req.user.id).limit(100);
+    if (membershipError) throw membershipError;
+    const ids = (memberships || []).map(x => x.conversation_id);
+    if (!ids.length) return res.json({ conversations: [] });
+    const { data, error } = await db.from('chat_conversations').select('id,kind,title,created_at,updated_at').in('id', ids).order('updated_at', { ascending: false });
+    if (error) throw error;
+    const { data: peers, error: peerError } = await db.from('chat_members').select('conversation_id,user_id').in('conversation_id', ids).neq('user_id', req.user.id);
+    if (peerError) throw peerError;
+    const peerIds = [...new Set((peers || []).map(x => x.user_id))];
+    const { data: profiles, error: profileError } = peerIds.length ? await db.from('chat_profiles').select('user_id,display_name').in('user_id', peerIds) : { data: [], error: null };
+    if (profileError) throw profileError;
+    const names = new Map((profiles || []).map(x => [x.user_id, x.display_name]));
+    const peerByConversation = new Map((peers || []).map(x => [x.conversation_id, { userId: x.user_id, name: names.get(x.user_id) || 'THANXIEE User' }]));
+    res.json({ conversations: (data || []).map(item => ({ ...item, title: item.title || peerByConversation.get(item.id)?.name || 'Conversation', peerUserId: peerByConversation.get(item.id)?.userId || null })) });
+  } catch (error) { logger.error({ err: error }, 'Chat conversation list failed'); res.status(503).json({ error: 'Conversations are temporarily unavailable.' }); }
+});
+app.post('/api/chat/conversations', requireAuth, async (req, res) => {
+  try {
+    const target = String(req.body?.targetUserId || '');
+    if (!/^[0-9a-f-]{36}$/i.test(target) || target === req.user.id) return res.status(400).json({ error: 'Choose a valid other user.' });
+    const { data: profile, error: profileError } = await db.from('chat_profiles').select('user_id').eq('user_id', target).maybeSingle();
+    if (profileError) throw profileError;
+    if (!profile) return res.status(404).json({ error: 'That user could not be found.' });
+    const { data: conversation, error } = await db.from('chat_conversations').insert({ kind: 'direct', created_by: req.user.id }).select('id,kind,title,created_at,updated_at').single();
+    if (error) throw error;
+    const { error: memberError } = await db.from('chat_members').insert([{ conversation_id: conversation.id, user_id: req.user.id, role: 'member' }, { conversation_id: conversation.id, user_id: target, role: 'member' }]);
+    if (memberError) throw memberError;
+    res.status(201).json({ conversation });
+  } catch (error) { logger.error({ err: error }, 'Chat conversation creation failed'); res.status(503).json({ error: 'Could not create the conversation.' }); }
+});
+app.get('/api/chat/conversations/:id/messages', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    const { data: member, error: memberError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', id).eq('user_id', req.user.id).maybeSingle();
+    if (memberError) throw memberError;
+    if (!member) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    const { data, error } = await db.from('chat_messages').select('id,conversation_id,sender_id,body,message_type,reply_to,forwarded_from,mentions,edited_at,deleted_at,created_at,poll:chat_polls(id,question,options,closes_at),receipts:chat_message_receipts(user_id,status)').eq('conversation_id', id).order('created_at', { ascending: true }).limit(200);
+    if (error) throw error;
+    res.json({ messages: data || [] });
+  } catch (error) { logger.error({ err: error }, 'Chat messages fetch failed'); res.status(503).json({ error: 'Messages are temporarily unavailable.' }); }
+});
+app.post('/api/chat/conversations/:id/messages', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id || ''), body = String(req.body?.body || '').trim();
+    if (!body || body.length > 10000) return res.status(400).json({ error: 'Message must contain 1–10,000 characters.' });
+    const { data: member, error: memberError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', id).eq('user_id', req.user.id).maybeSingle();
+    if (memberError) throw memberError;
+    if (!member) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    const mentions = Array.isArray(req.body?.mentions) ? req.body.mentions.filter(x => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)).slice(0, 20) : [];
+    const replyTo = req.body?.replyTo || null, forwardedFrom = req.body?.forwardedFrom || null;
+    for (const referenceId of [replyTo, forwardedFrom].filter(Boolean)) {
+      const { data: reference, error: referenceError } = await db.from('chat_messages').select('id,conversation_id').eq('id', referenceId).maybeSingle();
+      if (referenceError) throw referenceError;
+      if (!reference) return res.status(404).json({ error: 'Referenced message was not found.' });
+      if (replyTo && referenceId === replyTo && reference.conversation_id !== id) return res.status(400).json({ error: 'Replies must reference a message in this conversation.' });
+      const { data: sourceMembership, error: sourceMembershipError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', reference.conversation_id).eq('user_id', req.user.id).maybeSingle();
+      if (sourceMembershipError) throw sourceMembershipError;
+      if (!sourceMembership) return res.status(403).json({ error: 'You cannot reference a message outside your conversations.' });
+    }
+    const { data, error } = await db.from('chat_messages').insert({ conversation_id: id, sender_id: req.user.id, body, message_type: 'text', reply_to: replyTo, forwarded_from: forwardedFrom, mentions }).select('*').single();
+    if (error) throw error;
+    await db.from('chat_message_receipts').upsert({ message_id: data.id, user_id: req.user.id, status: 'sent', updated_at: new Date().toISOString() });
+    await db.from('chat_conversations').update({ updated_at: new Date().toISOString() }).eq('id', id);
+    res.status(201).json({ message: data, status: 'sent' });
+  } catch (error) { logger.error({ err: error }, 'Chat message send failed'); res.status(503).json({ error: 'Message could not be sent.' }); }
+});
+
+app.post('/api/chat/conversations/:id/polls', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id || ''), question = String(req.body?.question || '').trim();
+    const options = Array.isArray(req.body?.options) ? [...new Set(req.body.options.map(x => String(x).trim()).filter(Boolean))].slice(0, 10) : [];
+    if (!question || question.length > 500 || options.length < 2) return res.status(400).json({ error: 'A poll needs a question and 2–10 distinct options.' });
+    const { data: member, error: memberError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', id).eq('user_id', req.user.id).maybeSingle();
+    if (memberError) throw memberError;
+    if (!member) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    const { data: message, error: messageError } = await db.from('chat_messages').insert({ conversation_id: id, sender_id: req.user.id, body: question, message_type: 'poll' }).select('*').single();
+    if (messageError) throw messageError;
+    const { data: poll, error: pollError } = await db.from('chat_polls').insert({ message_id: message.id, question, options, closes_at: req.body?.closesAt || null }).select('*').single();
+    if (pollError) throw pollError;
+    await db.from('chat_message_receipts').upsert({ message_id: message.id, user_id: req.user.id, status: 'sent' });
+    res.status(201).json({ message: { ...message, poll }, poll });
+  } catch (error) { logger.error({ err: error }, 'Chat poll creation failed'); res.status(503).json({ error: 'Poll could not be created.' }); }
+});
+app.post('/api/chat/polls/:id/vote', requireAuth, async (req, res) => {
+  try {
+    const optionIndex = Number(req.body?.optionIndex);
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex > 9) return res.status(400).json({ error: 'Choose a valid poll option.' });
+    const { data: poll, error: pollError } = await db.from('chat_polls').select('id,options,closes_at,message:chat_messages!inner(conversation_id)').eq('id', req.params.id).maybeSingle();
+    if (pollError) throw pollError;
+    if (!poll || optionIndex >= poll.options.length) return res.status(404).json({ error: 'Poll or option not found.' });
+    if (poll.closes_at && new Date(poll.closes_at) <= new Date()) return res.status(409).json({ error: 'This poll is closed.' });
+    const conversationId = poll.message.conversation_id;
+    const { data: member, error: memberError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', conversationId).eq('user_id', req.user.id).maybeSingle();
+    if (memberError) throw memberError;
+    if (!member) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    const { error } = await db.from('chat_poll_votes').upsert({ poll_id: poll.id, user_id: req.user.id, option_index: optionIndex }, { onConflict: 'poll_id,user_id' });
+    if (error) throw error;
+    const { data: votes, error: voteError } = await db.from('chat_poll_votes').select('option_index').eq('poll_id', poll.id);
+    if (voteError) throw voteError;
+    const counts = poll.options.map((option, index) => ({ option, votes: (votes || []).filter(v => v.option_index === index).length }));
+    res.json({ counts });
+  } catch (error) { logger.error({ err: error }, 'Chat poll vote failed'); res.status(503).json({ error: 'Your vote could not be saved.' }); }
+});
+app.post('/api/chat/messages/:id/read', requireAuth, async (req, res) => {
+  try {
+    const { data: message, error: messageError } = await db.from('chat_messages').select('id,conversation_id').eq('id', req.params.id).maybeSingle();
+    if (messageError) throw messageError;
+    if (!message) return res.status(404).json({ error: 'Message not found.' });
+    const { data: member, error: memberError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', message.conversation_id).eq('user_id', req.user.id).maybeSingle();
+    if (memberError) throw memberError;
+    if (!member) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    const { error } = await db.from('chat_message_receipts').upsert({ message_id: message.id, user_id: req.user.id, status: 'read', updated_at: new Date().toISOString() }, { onConflict: 'message_id,user_id' });
+    if (error) throw error;
+    res.json({ success: true, status: 'read' });
+  } catch (error) { logger.error({ err: error }, 'Chat read receipt failed'); res.status(503).json({ error: 'Read receipt could not be updated.' }); }
+});
+
+app.patch('/api/chat/messages/:id', requireAuth, async (req, res) => {
+  try {
+    const body = String(req.body?.body || '').trim();
+    if (!body || body.length > 10000) return res.status(400).json({ error: 'Message must contain 1–10,000 characters.' });
+    const { data: existing, error: existingError } = await db.from('chat_messages').select('id,conversation_id').eq('id', req.params.id).eq('sender_id', req.user.id).maybeSingle();
+    if (existingError) throw existingError;
+    if (!existing) return res.status(404).json({ error: 'Message not found or you cannot edit it.' });
+    const { data: membership, error: membershipError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', existing.conversation_id).eq('user_id', req.user.id).maybeSingle();
+    if (membershipError) throw membershipError;
+    if (!membership) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    const { data, error } = await db.from('chat_messages').update({ body, edited_at: new Date().toISOString() }).eq('id', req.params.id).eq('sender_id', req.user.id).is('deleted_at', null).select('*').maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Message not found or you cannot edit it.' });
+    res.json({ message: data });
+  } catch (error) { logger.error({ err: error }, 'Chat message edit failed'); res.status(503).json({ error: 'Message could not be edited.' }); }
+});
+app.delete('/api/chat/messages/:id', requireAuth, async (req, res) => {
+  try {
+    const { data: existing, error: existingError } = await db.from('chat_messages').select('id,conversation_id').eq('id', req.params.id).eq('sender_id', req.user.id).maybeSingle();
+    if (existingError) throw existingError;
+    if (!existing) return res.status(404).json({ error: 'Message not found or you cannot delete it.' });
+    const { data: membership, error: membershipError } = await db.from('chat_members').select('conversation_id').eq('conversation_id', existing.conversation_id).eq('user_id', req.user.id).maybeSingle();
+    if (membershipError) throw membershipError;
+    if (!membership) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    const { data, error } = await db.from('chat_messages').update({ body: 'This message was deleted.', deleted_at: new Date().toISOString() }).eq('id', req.params.id).eq('sender_id', req.user.id).is('deleted_at', null).select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Message not found or you cannot delete it.' });
+    res.json({ success: true });
+  } catch (error) { logger.error({ err: error }, 'Chat message delete failed'); res.status(503).json({ error: 'Message could not be deleted.' }); }
+});
+const assistantRateLimits = new Map();
+app.post('/api/chat/assistant', requireAuth, async (req, res) => {
+  const question = String(req.body?.message || '').trim().slice(0, 4000);
+  if (!question) return res.status(400).json({ error: 'Enter a question.' });
+  if (!isAIConfigured()) return res.status(503).json({ error: 'The AI assistant is not configured yet. Add AI_API_KEY and AI_BASE_URL to the bot API environment.' });
+  const now = Date.now(); const rate = assistantRateLimits.get(req.user.id) || { count: 0, resetAt: now + 60_000 };
+  if (rate.resetAt <= now) { rate.count = 0; rate.resetAt = now + 60_000; }
+  if (rate.count >= 10) return res.status(429).json({ error: 'AI assistant limit reached. Try again in one minute.' });
+  rate.count += 1; assistantRateLimits.set(req.user.id, rate);
+  if (assistantRateLimits.size > 5000) for (const [id, value] of assistantRateLimits) if (value.resetAt <= now) assistantRateLimits.delete(id);
+  try {
+    const result = await requestAIResponse({
+      instructions: 'You are the THANXIEE Dashboard assistant. Answer questions about WANNA-CRY THANXIEE, its pairing, multi-user WhatsApp sessions, public commands, security, and dashboard features. Be honest about features that are not configured or implemented. Never claim to control a WhatsApp account without verified authorization.',
+      input: question, maxOutputTokens: 900, signal: AbortSignal.timeout(30_000)
+    });
+    res.json({ answer: result.text || 'I could not prepare an answer.' });
+  } catch (error) { logger.error({ err: error }, 'Chat assistant request failed'); res.status(503).json({ error: 'The AI assistant is temporarily unavailable.' }); }
+});
+
+
+app.get('/api/account/sessions', requireAuth, async (req, res) => {
+  try { res.json({ sessions: await listSessionsForOwner(req.user.id) }); }
+  catch (error) { logger.error({ err: error }, 'Account session list failed'); res.status(503).json({ error: 'Your WhatsApp sessions are temporarily unavailable.' }); }
+});
+app.post('/api/account/sessions/claim', requireAuth, async (req, res) => {
+  try {
+    const sessionId = String(req.body?.sessionId || ''), claimToken = String(req.body?.claimToken || '');
+    if (!/^wa_[a-f0-9]{40}$/.test(sessionId) || claimToken.length < 32 || claimToken.length > 200) return res.status(400).json({ error: 'Invalid session claim details.' });
+    const hash = require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
+    const claimed = await claimSession(sessionId, hash, req.user.id);
+    if (!claimed) return res.status(409).json({ error: 'This session claim is invalid, expired, or already linked to an account.' });
+    res.status(200).json({ session: claimed });
+  } catch (error) { logger.error({ err: error }, 'Session claim failed'); res.status(503).json({ error: 'Could not link this WhatsApp session to your account.' }); }
+});
+app.post('/api/account/sessions/resume', requireAuth, async (req, res) => {
+  try {
+    const sessionId = String(req.body?.sessionId || '');
+    if (!/^wa_[a-f0-9]{40}$/.test(sessionId)) return res.status(400).json({ error: 'Invalid session identifier.' });
+    const owned = await listSessionsForOwner(req.user.id);
+    if (!owned.some(item => item.session_id === sessionId)) return res.status(404).json({ error: 'Session not found in your account.' });
+    await resumeSession(sessionId);
+    res.json({ success: true });
+  } catch (error) { logger.error({ err: error }, 'Account session resume failed'); res.status(409).json({ error: error.message || 'Could not resume this session.' }); }
+});
+
+app.post('/api/account/sessions/disconnect', requireAuth, async (req, res) => {
+  try {
+    const sessionId = String(req.body?.sessionId || '');
+    if (!/^wa_[a-f0-9]{40}$/.test(sessionId)) return res.status(400).json({ error: 'Invalid session identifier.' });
+    const owned = await listSessionsForOwner(req.user.id);
+    if (!owned.some(item => item.session_id === sessionId)) return res.status(404).json({ error: 'Session not found in your account.' });
+    const result = await stopSession(sessionId, false);
+    if (!result.success) return res.status(409).json({ error: 'This session is not controlled by the current bot host.' });
+    res.json({ success: true });
+  } catch (error) { logger.error({ err: error }, 'Account session disconnect failed'); res.status(503).json({ error: 'Could not disconnect this session.' }); }
+});
+
+app.get('/api/dashboard/sessions', requireAuth, requireOwner, async (_req, res) => {
+  try { const sessions = await listSessions(); const online = sessions.filter(item => item.status === 'online').length; res.json({ sessions, summary: { total: sessions.length, online, offline: sessions.length - online } }); }
+  catch (error) { logger.error({ err: error }, 'Session list failed'); res.status(503).json({ error: 'WhatsApp session data temporarily unavailable.' }); }
+});
+app.get('/api/dashboard/sessions/history', requireAuth, requireOwner, async (req, res) => {
+  try { res.json({ events: await listSessionEvents(req.query.limit || 100) }); }
+  catch (error) { logger.error({ err: error }, 'Session history failed'); res.status(503).json({ error: 'Session history temporarily unavailable.' }); }
+});
+app.post('/api/dashboard/sessions/resume', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const sessionId = String(req.body?.sessionId || '');
+    if (!/^wa_[a-f0-9]{40}$/.test(sessionId)) return res.status(400).json({ error: 'Invalid session identifier.' });
+    await resumeSession(sessionId);
+    res.json({ success: true });
+  } catch (error) { res.status(409).json({ error: error.message || 'Could not resume session.' }); }
+});
+app.post('/api/dashboard/sessions/disconnect', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const sessionId = String(req.body?.sessionId || '');
+    if (!/^wa_[a-f0-9]{40}$/.test(sessionId)) return res.status(400).json({ error: 'Invalid session identifier.' });
+    const result = await stopSession(sessionId, false);
+    if (!result.success) return res.status(409).json({ error: 'This session is not controlled by this Render instance. It was not disconnected.' });
+    res.json({ success: true });
+  } catch (error) { logger.error({ err: error }, 'Session disconnect failed'); res.status(503).json({ error: 'Could not disconnect session.' }); }
+});
+app.get('/api/dashboard/summary', requireAuth, requireOwner, async (_req, res) => {
+  try { const sessions = await listSessions(); const online = sessions.filter(item => item.status === 'online').length; res.json({ service: { total: sessions.length, online, offline: sessions.length - online }, vip: await vipStore.dashboardSummary(), checkedAt: new Date().toISOString() }); }
+  catch (error) { logger.error({ err: error }, 'Dashboard summary failed'); res.status(503).json({ error: 'Dashboard data temporarily unavailable.' }); }
+});
+app.get('/api/dashboard/vip-members', requireAuth, requireOwner, async (req, res) => {
+  try { res.json({ members: await vipStore.listMembers({ limit: req.query.limit || 200, search: req.query.search || '' }) }); }
+  catch (error) { logger.error({ err: error }, 'Dashboard member list failed'); res.status(503).json({ error: 'VIP member data temporarily unavailable.' }); }
+});
+app.post('/api/dashboard/vip-members/create', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const number = String(req.body?.number || '').replace(/\D/g, '');
+    const codeMinutes = Number(req.body?.codeMinutes || 10);
+    const sessionMinutes = Number(req.body?.sessionMinutes || 1440);
+    if (number.length < 8 || number.length > 15 || !Number.isInteger(codeMinutes) || codeMinutes < 1 || codeMinutes > 1440 || !Number.isInteger(sessionMinutes) || sessionMinutes < 1 || sessionMinutes > 525600) {
+      return res.status(400).json({ error: 'Enter a valid WhatsApp number, code expiry (1–1440 minutes), and VIP duration (1–525600 minutes).' });
+    }
+    const result = await vipStore.createPasscode(`${number}@s.whatsapp.net`, codeMinutes, sessionMinutes, process.env.OWNER_NUMBER || 'dashboard-owner');
+    res.status(201).json({ number, code: result.code, codeExpiresAt: result.expiresAt, sessionMinutes });
+  } catch (error) { logger.error({ err: error }, 'Dashboard VIP passcode creation failed'); res.status(503).json({ error: 'Could not create VIP passcode.' }); }
+});
+app.post('/api/dashboard/vip-members/revoke', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const number = String(req.body?.number || '').replace(/\D/g, '');
+    if (number.length < 8 || number.length > 15) return res.status(400).json({ error: 'Enter a valid WhatsApp number.' });
+    await vipStore.revoke(`${number}@s.whatsapp.net`);
+    res.json({ success: true, number });
+  } catch (error) { logger.error({ err: error }, 'Dashboard VIP revoke failed'); res.status(503).json({ error: 'Could not revoke VIP access.' }); }
+});
+const port = Number(process.env.PORT || 3000);
+const server = app.listen(port, '0.0.0.0', () => logger.info({ port }, 'WANNA CRY HTTP service ready'));
+let expiryTimer = null;
+async function sendVipExpiryNotifications() {
+  const notices = await vipStore.claimExpiryNotifications();
+  for (const notice of notices) {
+    const expires = new Date(notice.expires_at).toLocaleString('en-GB', { timeZone: 'Africa/Harare' });
+    const message = notice.notice_type === 'three_days'
+      ? `🔔 WANNA-CRY VIP REMINDER\nYour VIP access will expire within 3 days.\nExpiry: ${expires} (Harare).\nContact the bot owner to renew your access.`
+      : `⏰ WANNA-CRY VIP EXPIRED\nYour VIP access has expired.\nExpiry: ${expires} (Harare).\nContact the bot owner if you wish to renew.`;
+    try {
+      const delivered = await sendMessageToNumber(notice.jid, { text: message });
+      if (delivered) await vipStore.completeExpiryNotification(notice);
+      else await vipStore.releaseExpiryNotification(notice);
+    } catch (error) {
+      await vipStore.releaseExpiryNotification(notice).catch(releaseError => logger.error({ err: releaseError }, 'VIP notice claim release failed'));
+      logger.error({ err: error, jid: notice.jid }, 'VIP expiry notification failed');
+    }
+  }
+}
+if (process.env.BOT_ENABLED === 'true') restoreSessions().then(() => {
+  sendVipExpiryNotifications().catch(err => logger.error({ err }, 'VIP expiry sweep failed'));
+  expiryTimer = setInterval(() => sendVipExpiryNotifications().catch(err => logger.error({ err }, 'VIP expiry sweep failed')), 15 * 60 * 1000);
+  expiryTimer.unref?.();
+}).catch(err => { logger.fatal({ err }, 'Saved WhatsApp sessions could not be restored'); process.exitCode = 1; });
+else logger.warn('BOT_ENABLED=false: health service only; WhatsApp sessions are not started.');
+let shutdownStarted = false;
+async function shutdown(signal) {
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+  logger.info({ signal }, 'Shutting down');
+  if (expiryTimer) clearInterval(expiryTimer);
+  const forceExit = setTimeout(() => process.exit(1), 15_000);
+  forceExit.unref?.();
+  try { await stopAllSessions(); }
+  catch (error) { logger.error({ err: error }, 'Session shutdown failed'); }
+  server.close(() => { clearTimeout(forceExit); process.exit(0); });
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

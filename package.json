@@ -1,0 +1,33 @@
+{
+  "name": "wanna-cry-thanxiee-bot",
+  "version": "20.3.0",
+  "private": true,
+  "description": "WANNA-CRY THANXIEE multi-user WhatsApp bot API and session runtime",
+  "main": "dist/src/index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node dist/src/index.js",
+    "start:dev": "node src/index.js",
+    "start:bot": "BOT_ENABLED=true node dist/src/index.js",
+    "build:release": "node scripts/build-release.js",
+    "test": "node --test tests/*.test.js",
+    "check": "node --check src/index.js && node --check src/ai-provider.js && node --check src/pairing-code.js && node --check src/bot.js && node --check src/session-manager.js && node --check src/storage/group-settings.js && node --check src/storage/object-storage.js && node --check src/storage/reminder-store.js && node --check src/storage/contact-store.js && node --check src/storage/sticker-pack-store.js && node --check src/commands/group-moderation.js && node --check src/commands/media-tools.js && node --check src/storage/session-store.js && node --check src/storage/supabase-auth.js && node --check src/storage/vip-security.js && node --check src/commands/shadow-enforcement.js && node --check src/commands/advanced-media-security.js && node --check src/commands/index.js && node --check src/commands/catalogue.js && node --check scripts/build-release.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "@whiskeysockets/baileys": "7.3.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pino": "^9.6.0",
+    "sharp": "^0.34.5",
+    "ffmpeg-static": "^5.2.0",
+    "jsqr": "^1.4.0",
+    "@aws-sdk/client-s3": "^3.800.0"
+  },
+  "devDependencies": {
+    "javascript-obfuscator": "^5.12.1"
+  }
+}
