@@ -12,7 +12,8 @@ function createServerRegistry({ logger } = {}) {
   const url=process.env.SUPABASE_URL,key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   if(!url||!key)throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for server registry.');
   const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
-  const baseUrl=String(process.env.BOT_SERVER_URL||process.env.RENDER_EXTERNAL_URL||'').replace(/\/$/,'');
+  const candidateUrl=String(process.env.BOT_SERVER_URL||process.env.RENDER_EXTERNAL_URL||'').replace(/\/$/,'');
+  const baseUrl=/^https:\/\//i.test(candidateUrl)?candidateUrl:'';
   const serverId=getServerId();
   const region=String(process.env.BOT_SERVER_REGION||process.env.RENDER_REGION||'unknown').slice(0,80);
   const name=String(process.env.BOT_SERVER_NAME||serverId).slice(0,120);
