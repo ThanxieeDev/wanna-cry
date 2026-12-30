@@ -39,3 +39,26 @@ test('AI vision stays disabled until an explicit vision model is configured', ()
     assert.equal(getAIConfig({ vision: true }).configured, false);
   } finally { for (const k of keys) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } }
 });
+
+test('Gemini provider selects its key and configurable text/vision models', () => {
+  const keys = ['AI_PROVIDER','AI_BASE_URL','AI_API_KEY','AI_MODEL','AI_VISION_MODEL','GEMINI_API_KEY','GEMINI_MODEL','GEMINI_VISION_MODEL']; const old = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  try {
+    process.env.AI_PROVIDER = 'gemini'; process.env.GEMINI_API_KEY = 'gemini-test-key'; process.env.GEMINI_MODEL = 'gemini-test-text'; process.env.GEMINI_VISION_MODEL = 'gemini-test-vision';
+    delete process.env.AI_API_KEY; delete process.env.AI_MODEL; delete process.env.AI_VISION_MODEL; delete process.env.AI_BASE_URL;
+    assert.equal(getAIConfig().provider, 'gemini'); assert.equal(getAIConfig().model, 'gemini-test-text');
+    assert.equal(getAIConfig().baseUrl, 'https://generativelanguage.googleapis.com/v1beta'); assert.equal(getAIConfig({ vision: true }).model, 'gemini-test-vision');
+    assert.equal(getAIConfig().configured, true);
+  } finally { for (const k of keys) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } }
+});
+
+test('Gemini text and image inputs are converted to GenerateContent parts', () => {
+  const { toGeminiContents, extractGeminiText } = require('../src/ai-provider');
+  const contents = toGeminiContents([{ role: 'user', content: [{ type: 'input_text', text: 'What is shown?' }, { type: 'input_image', image_url: 'data:image/png;base64,aGVsbG8=' }] }]);
+  assert.deepEqual(contents, [{ role: 'user', parts: [{ text: 'What is shown?' }, { inlineData: { mimeType: 'image/png', data: 'aGVsbG8=' } }] }]);
+  assert.equal(extractGeminiText({ candidates: [{ content: { parts: [{ text: 'Gemini ' }, { text: 'answer' }] } }] }), 'Gemini \\nanswer');
+});
+
+test('Gemini adapter rejects non-data image URLs instead of silently dropping them', () => {
+  const { toGeminiContents } = require('../src/ai-provider');
+  assert.throws(() => toGeminiContents([{ role: 'user', content: [{ type: 'input_image', image_url: 'https://example.com/image.jpg' }] }]), /base64 data URL/);
+});
