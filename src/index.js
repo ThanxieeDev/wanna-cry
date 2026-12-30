@@ -83,6 +83,7 @@ app.get('/api/dashboard/servers/history', requireAuth, requireOwner, async (req,
 });
 app.get('/api/dashboard/servers/alerts', requireAuth, requireOwner, async (req,res)=>{
   try{
+    await serverRegistry.listServers(); // mark expired heartbeats offline before reading alert events
     const limit=Math.min(Math.max(Number(req.query.limit)||100,1),500);
     const {data,error}=await authVerifier.from('bot_server_events').select('*').in('new_status',['offline','unhealthy']).order('occurred_at',{ascending:false}).limit(limit);
     if(error)throw error;
