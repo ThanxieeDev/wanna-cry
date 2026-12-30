@@ -1,0 +1,18 @@
+'use strict';
+const { getCountries, getCountryCallingCode, parsePhoneNumberFromString } = require('libphonenumber-js');
+const displayNames = new Intl.DisplayNames(['en'], { type: 'region' });
+function flagForCountry(iso2) {
+  return String(iso2 || '').toUpperCase().replace(/[A-Z]/g, letter => String.fromCodePoint(letter.charCodeAt(0) + 127397));
+}
+function listCountries() {
+  return getCountries().map(iso2 => ({ iso2, name: displayNames.of(iso2) || iso2, callingCode: '+' + getCountryCallingCode(iso2), flag: flagForCountry(iso2) })).sort((a,b) => a.name.localeCompare(b.name));
+}
+function normalizePhoneNumber(value, defaultCountry) {
+  const raw = String(value || '').trim();
+  if (!raw) throw new Error('Enter a WhatsApp phone number.');
+  const country = String(defaultCountry || '').toUpperCase();
+  const parsed = parsePhoneNumberFromString(raw, /^[A-Z]{2}$/.test(country) ? country : undefined);
+  if (!parsed || !parsed.isValid()) throw new Error('Enter a valid phone number and select its country code.');
+  return parsed.number.slice(1);
+}
+module.exports = { listCountries, normalizePhoneNumber, flagForCountry };
