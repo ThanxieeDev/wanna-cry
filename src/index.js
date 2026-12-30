@@ -178,7 +178,7 @@ app.post('/api/pairing/start', pairingRateLimit, async (req, res) => {
     const claimToken=require('node:crypto').randomBytes(32).toString('base64url');
     const claimHash=require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
     const prepared=await setSessionClaimToken(result.sessionId,claimHash);
-    if(!prepared){
+    if (!prepared) {
       if(target&&target.server_id!==serverRegistry.serverId&&process.env.BOT_CLUSTER_SECRET){
         await fetch(new URL('/internal/session/stop',target.base_url),{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${process.env.BOT_CLUSTER_SECRET}`},body:JSON.stringify({sessionId:result.sessionId}),signal:AbortSignal.timeout(15_000)}).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Remote pairing cleanup failed'));
       }else{
