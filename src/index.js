@@ -80,6 +80,16 @@ app.get('/api/dashboard/servers/alerts', requireAuth, requireOwner, async (req,r
     res.json({alerts:data||[]});
   }catch(error){logger.error({err:error},'Server alerts fetch failed');res.status(503).json({error:'Server alerts temporarily unavailable.'});}
 });
+app.get('/api/dashboard/servers/:serverId/sessions', requireAuth, requireOwner, async (req,res)=>{
+  try{
+    const serverId=String(req.params.serverId||'');
+    if(!/^[a-zA-Z0-9_-]{3,100}$/.test(serverId))return res.status(400).json({error:'Invalid server identifier.'});
+    const {data,error}=await authVerifier.from('bot_sessions').select('session_id,phone_number,status,created_at,connected_at,last_seen_at,disconnected_at').eq('server_id',serverId).neq('status','removed').order('created_at',{ascending:false}).limit(500);
+    if(error)throw error;
+    res.json({sessions:data||[]});
+  }catch(error){logger.error({err:error},'Server session list failed');res.status(503).json({error:'Server session list temporarily unavailable.'});}
+});
+
 
 async function requireAuth(req, res, next) {
   const authorization = String(req.get('authorization') || '');
