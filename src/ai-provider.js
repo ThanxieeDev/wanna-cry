@@ -8,7 +8,7 @@ function getAIConfig(options = {}) {
   const configuredBaseUrl = String(process.env.AI_BASE_URL || '').trim().replace(/\/+$/, '');
   const baseUrl = isGemini ? (configuredBaseUrl && configuredBaseUrl !== 'https://openrouter.ai/api/v1' ? configuredBaseUrl : GEMINI_BASE_URL) : (configuredBaseUrl || (provider === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1'));
   const apiKey = String(isGemini ? (process.env.GEMINI_API_KEY || process.env.AI_API_KEY) : (process.env.AI_API_KEY || (provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : '') || (provider === 'openai' ? process.env.OPENAI_API_KEY : '')) || '').trim();
-  const model = String(options.model || (isGemini ? (options.vision ? (process.env.GEMINI_VISION_MODEL || process.env.AI_VISION_MODEL) : (process.env.GEMINI_MODEL || process.env.AI_MODEL)) : (options.vision ? process.env.AI_VISION_MODEL : process.env.AI_MODEL)) || (provider === 'openrouter' ? (options.vision ? '' : 'openrouter/free') : isGemini ? (options.vision ? '' : 'gemini-2.5-flash') : '')).trim();
+  const model = String(options.model || (isGemini ? (options.vision ? (process.env.GEMINI_VISION_MODEL || process.env.AI_VISION_MODEL) : (process.env.GEMINI_MODEL || process.env.AI_MODEL)) : (options.vision ? process.env.AI_VISION_MODEL : process.env.AI_MODEL)) || (provider === 'openrouter' ? (options.vision ? '' : 'openrouter/free') : isGemini ? (options.vision ? '' : 'gemini-3.8-flash') : '')).trim();
   if (!['openrouter', 'openai', 'gemini', 'google', 'google-gemini'].includes(provider)) return { configured: false, provider, baseUrl, model, error: 'Unsupported AI_PROVIDER. Use openrouter, openai or gemini.' };
   if (!apiKey) return { configured: false, provider, baseUrl, model };
   if (!model) return { configured: false, provider, baseUrl, model, error: options.vision ? 'AI_VISION_MODEL or GEMINI_VISION_MODEL is not configured.' : 'AI_MODEL or GEMINI_MODEL is not configured.' };
@@ -59,9 +59,8 @@ async function requestAIResponse(options = {}) {
   if (config.provider === 'gemini') {
     if (options.tools?.length) throw new Error('Gemini function tools are not yet supported by this adapter.');
     const url = new URL(config.baseUrl + '/models/' + encodeURIComponent(config.model) + ':generateContent');
-    url.searchParams.set('key', config.apiKey);
     const body = { contents: toGeminiContents(options.input), generationConfig: { maxOutputTokens: Number(options.maxOutputTokens || 700) }, ...(options.instructions ? { systemInstruction: { parts: [{ text: String(options.instructions) }] } } : {}) };
-    const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal: options.signal || AbortSignal.timeout(timeout), redirect: 'error' });
+    const response = await fetch(url, { method: 'POST', headers: { 'x-goog-api-key': config.apiKey, 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body), signal: options.signal || AbortSignal.timeout(timeout), redirect: 'error' });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error?.message || payload.message || 'Gemini returned HTTP ' + response.status);
     return { payload, text: extractGeminiText(payload), model: config.model, provider: config.provider };
