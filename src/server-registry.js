@@ -3,13 +3,17 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const { createClient } = require('@supabase/supabase-js');
+function getServerId() {
+  const baseUrl=String(process.env.BOT_SERVER_URL||process.env.RENDER_EXTERNAL_URL||'').replace(/\\/$/,'');
+  const identity=String(process.env.BOT_SERVER_ID||process.env.RENDER_SERVICE_ID||baseUrl||'local-thanxiee-server');
+  return /^[a-zA-Z0-9_-]{3,100}$/.test(identity)?identity:'srv_'+crypto.createHash('sha256').update(identity).digest('hex').slice(0,24);
+}
 function createServerRegistry({ logger } = {}) {
   const url=process.env.SUPABASE_URL,key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   if(!url||!key)throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for server registry.');
   const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
   const baseUrl=String(process.env.BOT_SERVER_URL||process.env.RENDER_EXTERNAL_URL||'').replace(/\/$/,'');
-  const identity=String(process.env.BOT_SERVER_ID||process.env.RENDER_SERVICE_ID||baseUrl||'local-thanxiee-server');
-  const serverId=/^[a-zA-Z0-9_-]{3,100}$/.test(identity)?identity:'srv_'+crypto.createHash('sha256').update(identity).digest('hex').slice(0,24);
+  const serverId=getServerId();
   const region=String(process.env.BOT_SERVER_REGION||process.env.RENDER_REGION||'unknown').slice(0,80);
   const name=String(process.env.BOT_SERVER_NAME||serverId).slice(0,120);
   const capacity=Math.max(1,Math.min(Number(process.env.MAX_SESSIONS)||2,50));
@@ -34,6 +38,8 @@ function createServerRegistry({ logger } = {}) {
     const {data,error}=await db.from('bot_servers').select('*').order('created_at',{ascending:true}).limit(500);
     if(error)throw new Error('Could not list bot servers: '+error.message);
     const now=Date.now();
+    const staleIds=(data||[]).filter(row=>!row.last_seen_at||now-new Date(row.last_seen_at).getTime()>90_000).map(row=>row.server_id);
+    if(staleIds.length) await db.from('bot_servers').update({status:'offline'}).in('server_id',staleIds).neq('status','offline');
     return (data||[]).map(row=>{
       const age=row.last_seen_at?now-new Date(row.last_seen_at).getTime():Infinity,stale=age>90_000;
       return {...row,status:stale?'offline':row.status,heartbeat_age_seconds:Number.isFinite(age)?Math.max(0,Math.floor(age/1000)):null,
@@ -57,4 +63,4 @@ function createServerRegistry({ logger } = {}) {
   }
   return {serverId,region,name,capacity,baseUrl,heartbeat,listServers,selectTarget,start,stop};
 }
-module.exports={createServerRegistry};
+module.exports={createServerRegistry,getServerId};
