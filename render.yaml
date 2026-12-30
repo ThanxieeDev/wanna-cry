@@ -15,6 +15,10 @@ services:
         value: 2
       - key: BOT_SERVER_REGION
         value: unknown
+      - key: BOT_SERVER_URL
+        sync: false
+      - key: BOT_SERVER_NAME
+        sync: false
       - key: BOT_CLUSTER_SECRET
         sync: false
       - key: BOT_ENABLED
