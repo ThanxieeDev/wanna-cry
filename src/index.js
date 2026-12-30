@@ -8,13 +8,30 @@ const { createVipStore } = require('./storage/vip-security');
 const { requestAIResponse, isAIConfigured, getAIConfig } = require('./ai-provider');
 const vipStore = createVipStore();
 const authVerifier = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-const ownerUserIds = new Set(String(process.env.OWNER_AUTH_USER_IDS || '').split(',').map(v => v.trim()).filter(Boolean));
+const ownerUserIds = new Set(String(process.env.OWNER_AUTH_USER_IDS || '')
+  .split(',').map(value => value.trim().toLowerCase())
+  .filter(value => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)));
+if (process.env.OWNER_AUTH_USER_IDS && ownerUserIds.size === 0) {
+  throw new Error('OWNER_AUTH_USER_IDS must contain valid Supabase Auth user UUID(s).');
+}
 
 const app = express();
 app.use(express.json({ limit: '16kb' }));
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+// Baseline API security headers. Dashboard access still requires a verified
+// Supabase JWT; these headers reduce browser-side attack surface.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (req.secure || req.get('x-forwarded-proto') === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 const allowedDashboardOrigins = String(process.env.DASHBOARD_ORIGIN || '').split(',').map(v => v.trim()).filter(Boolean);
 app.use((req, res, next) => {
   const origin = req.get('origin');
@@ -44,7 +61,28 @@ async function requireAuth(req, res, next) {
   }
 }
 function requireOwner(req, res, next) {
-  if (!req.user || !ownerUserIds.has(req.user.id)) return res.status(403).json({ error: 'Owner access required.' });
+  const userId = String(req.user?.id || '').toLowerCase();
+  if (!userId || !ownerUserIds.has(userId)) {
+    logger.warn({ userId: userId || 'unauthenticated', path: req.path }, 'Blocked non-owner dashboard access');
+    return res.status(403).json({ error: 'Owner access required.' });
+  }
+  next();
+}
+
+// Owner-only VIP mutations are additionally throttled to limit accidental or
+// abusive passcode generation/revocation, even for an authenticated owner.
+const vipMutationAttempts = new Map();
+function vipMutationRateLimit(req, res, next) {
+  const key = String(req.user?.id || req.ip || 'unknown');
+  const now = Date.now();
+  const current = vipMutationAttempts.get(key) || { count: 0, resetAt: now + 60_000 };
+  if (current.resetAt <= now) { current.count = 0; current.resetAt = now + 60_000; }
+  if (current.count >= 10) return res.status(429).json({ error: 'VIP management rate limit reached. Try again in one minute.' });
+  current.count += 1;
+  vipMutationAttempts.set(key, current);
+  if (vipMutationAttempts.size > 1000) {
+    for (const [id, item] of vipMutationAttempts) if (item.resetAt <= now) vipMutationAttempts.delete(id);
+  }
   next();
 }
 // Public pairing is deliberately limited: WhatsApp ownership is verified by WhatsApp's
@@ -338,7 +376,7 @@ app.get('/api/dashboard/vip-members', requireAuth, requireOwner, async (req, res
   try { res.json({ members: await vipStore.listMembers({ limit: req.query.limit || 200, search: req.query.search || '' }) }); }
   catch (error) { logger.error({ err: error }, 'Dashboard member list failed'); res.status(503).json({ error: 'VIP member data temporarily unavailable.' }); }
 });
-app.post('/api/dashboard/vip-members/create', requireAuth, requireOwner, async (req, res) => {
+app.post('/api/dashboard/vip-members/create', requireAuth, requireOwner, vipMutationRateLimit, async (req, res) => {
   try {
     const number = String(req.body?.number || '').replace(/\D/g, '');
     const codeMinutes = Number(req.body?.codeMinutes || 10);
@@ -350,7 +388,7 @@ app.post('/api/dashboard/vip-members/create', requireAuth, requireOwner, async (
     res.status(201).json({ number, code: result.code, codeExpiresAt: result.expiresAt, sessionMinutes });
   } catch (error) { logger.error({ err: error }, 'Dashboard VIP passcode creation failed'); res.status(503).json({ error: 'Could not create VIP passcode.' }); }
 });
-app.post('/api/dashboard/vip-members/revoke', requireAuth, requireOwner, async (req, res) => {
+app.post('/api/dashboard/vip-members/revoke', requireAuth, requireOwner, vipMutationRateLimit, async (req, res) => {
   try {
     const number = String(req.body?.number || '').replace(/\D/g, '');
     if (number.length < 8 || number.length > 15) return res.status(400).json({ error: 'Enter a valid WhatsApp number.' });
