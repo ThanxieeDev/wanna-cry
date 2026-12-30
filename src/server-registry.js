@@ -12,7 +12,7 @@ function createServerRegistry({ logger } = {}) {
   const serverId=/^[a-zA-Z0-9_-]{3,100}$/.test(identity)?identity:'srv_'+crypto.createHash('sha256').update(identity).digest('hex').slice(0,24);
   const region=String(process.env.BOT_SERVER_REGION||process.env.RENDER_REGION||'unknown').slice(0,80);
   const name=String(process.env.BOT_SERVER_NAME||serverId).slice(0,120);
-  const capacity=Math.max(1,Math.min(Number(process.env.MAX_SESSIONS)||2,500));
+  const capacity=Math.max(1,Math.min(Number(process.env.MAX_SESSIONS)||2,50));
   let timer=null,stopping=false,failures=0;
   async function heartbeat(summary={}) {
     const start=performance.now(),count=Number(summary.total)||0,online=Number(summary.online)||0;
