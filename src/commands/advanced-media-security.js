@@ -301,7 +301,7 @@ ${result.found ? 'Existing VirusTotal reputation found.' : 'No existing reputati
     if (!media) return sendText(ctx, `Reply to a GIF, image, animated sticker or video, then use ${runtime.prefix}${action}.`);
     if (media.buffer.length > MAX_SCAN_FILE) return sendText(ctx, 'Input exceeds the 15 MB conversion limit.');
     let ffmpeg;
-    try { ffmpeg = require('ffmpeg-static') || 'ffmpeg'; } catch { ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg'; }
+    try { ffmpeg = process.env.FFMPEG_PATH || require('ffmpeg-static') || 'ffmpeg'; } catch { ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg'; }
     const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'thanxiee-media-'));
     const input = path.join(temp, `input-${crypto.randomBytes(4).toString('hex')}`);
     const output = path.join(temp, action === 'tovideo' ? 'output.mp4' : action === 'togif' ? 'output.gif' : 'output.webp');
