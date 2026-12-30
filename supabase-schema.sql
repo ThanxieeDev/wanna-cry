@@ -587,3 +587,43 @@ alter table public.bot_sessions add column if not exists claim_token_hash text;
 alter table public.bot_sessions add column if not exists claim_token_expires_at timestamptz;
 alter table public.bot_sessions add column if not exists claimed_at timestamptz;
 create index if not exists bot_sessions_owner_user_idx on public.bot_sessions(owner_user_id, created_at desc);
+
+
+-- Multi-host registry: no 100-host cap; up to 500 records are listed per request.
+create table if not exists public.bot_servers (
+ server_id text primary key,name text not null,region text not null default 'unknown',base_url text,
+ status text not null default 'offline' check(status in ('online','offline','busy','unhealthy')),
+ session_count integer not null default 0 check(session_count>=0),online_sessions integer not null default 0 check(online_sessions>=0),
+ session_capacity integer not null default 1 check(session_capacity between 1 and 500),
+ cpu_percent numeric,memory_total_bytes bigint,memory_used_bytes bigint,uptime_seconds bigint,latency_ms numeric,
+ last_seen_at timestamptz,last_error text,metadata jsonb not null default '{}'::jsonb,
+ created_at timestamptz not null default now(),updated_at timestamptz not null default now()
+);
+create index if not exists bot_servers_status_seen_idx on public.bot_servers(status,last_seen_at desc);
+create index if not exists bot_servers_region_idx on public.bot_servers(region);
+alter table public.bot_servers enable row level security;
+create table if not exists public.bot_server_events (
+ id bigint generated always as identity primary key,server_id text not null,event_type text not null,
+ previous_status text,new_status text,region text,session_count integer,details jsonb not null default '{}'::jsonb,
+ occurred_at timestamptz not null default now()
+);
+create index if not exists bot_server_events_server_time_idx on public.bot_server_events(server_id,occurred_at desc);
+alter table public.bot_server_events enable row level security;
+create or replace function public.log_wanna_cry_server_event()
+returns trigger language plpgsql security definer set search_path=public as $$
+begin
+ if tg_op='INSERT' then
+  insert into public.bot_server_events(server_id,event_type,new_status,region,session_count,details)
+  values(new.server_id,'registered',new.status,new.region,new.session_count,jsonb_build_object('name',new.name));
+ elsif old.status is distinct from new.status or old.region is distinct from new.region or old.session_count is distinct from new.session_count then
+  insert into public.bot_server_events(server_id,event_type,previous_status,new_status,region,session_count,details)
+  values(new.server_id,'updated',old.status,new.status,new.region,new.session_count,jsonb_build_object('previous_region',old.region,'previous_session_count',old.session_count));
+ end if;
+ new.updated_at=now();return new;
+end;$$;
+drop trigger if exists bot_servers_log_events on public.bot_servers;
+create trigger bot_servers_log_events before insert or update on public.bot_servers for each row execute function public.log_wanna_cry_server_event();
+revoke all on public.bot_servers,public.bot_server_events from public,anon,authenticated;
+grant select,insert,update on public.bot_servers to service_role;
+grant select,insert on public.bot_server_events to service_role;
+grant usage,select on sequence public.bot_server_events_id_seq to service_role;
