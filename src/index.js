@@ -51,7 +51,7 @@ app.get('/', (_req, res) => res.json({ name: 'WANNA-CRY THANXIEE', service: 'Wha
 app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 'WANNA-CRY THANXIEE', serverId: serverRegistry.serverId, region: serverRegistry.region, sessions: sessionSummary(), uptimeSeconds: Math.floor(process.uptime()) }));
 app.get('/api/countries', (_req, res) => res.json({ countries: listCountries() }));
 function validClusterSecret(req) {
-  const expected=String(process.env.BOT_CLUSTER_SECRET||''), supplied=String(req.get('authorization')||'').replace(/^Bearer\\s+/i,'');
+  const expected=String(process.env.BOT_CLUSTER_SECRET||''), supplied=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'');
   if(!expected||!supplied)return false;const a=Buffer.from(expected),b=Buffer.from(supplied);
   return a.length===b.length&&require('node:crypto').timingSafeEqual(a,b);
 }
@@ -72,6 +72,15 @@ app.get('/api/dashboard/servers/history', requireAuth, requireOwner, async (req,
     res.json({events:data||[]});
   }catch(error){logger.error({err:error},'Server history fetch failed');res.status(503).json({error:'Server history temporarily unavailable.'});}
 });
+app.get('/api/dashboard/servers/alerts', requireAuth, requireOwner, async (req,res)=>{
+  try{
+    const limit=Math.min(Math.max(Number(req.query.limit)||100,1),500);
+    const {data,error}=await authVerifier.from('bot_server_events').select('*').in('new_status',['offline','unhealthy']).order('occurred_at',{ascending:false}).limit(limit);
+    if(error)throw error;
+    res.json({alerts:data||[]});
+  }catch(error){logger.error({err:error},'Server alerts fetch failed');res.status(503).json({error:'Server alerts temporarily unavailable.'});}
+});
+
 async function requireAuth(req, res, next) {
   const authorization = String(req.get('authorization') || '');
   const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
