@@ -14,6 +14,16 @@ This project is prepared to use free/open-source providers where a practical and
 
 OpenRouter currently documents a free-tier ceiling of 20 requests/minute and 50 requests/day for free model variants on accounts that have not purchased credits. Free model capacity, provider availability and model IDs can change. Keep `AI_MODEL` and `AI_VISION_MODEL` configurable. The `openrouter/free` router is restricted to free models unless you explicitly change configuration. Do not add paid fallbacks if you want to keep inference free. The free multimodal Nemotron endpoint has separate data-handling terms and warns against personal data; do not use it for private WhatsApp photos without reviewing those terms.
 
+### Google Gemini (alternative AI provider)
+
+Gemini can be selected instead of OpenRouter. Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey), then add it as the secret `GEMINI_API_KEY` in Render. Set:
+
+- `AI_PROVIDER=gemini`
+- `GEMINI_API_KEY` = your private Google AI Studio key
+- `GEMINI_MODEL=gemini-2.5-flash` (or another model available to your key)
+- `GEMINI_VISION_MODEL` = optional vision-capable model ID; leave blank to keep image moderation disabled
+
+The adapter calls Google's Gemini `generateContent` API directly, supports text and base64 WhatsApp image inputs, and keeps vision opt-in. When Gemini is selected, `GEMINI_API_KEY` is used unless `AI_API_KEY` is explicitly set; `AI_MODEL` / `AI_VISION_MODEL` override the Gemini-specific model variables. To switch back, set `AI_PROVIDER=openrouter` and restore the OpenRouter URL/key/model values. Gemini usage and free-tier availability depend on Google's current model, region and account limits; check Google AI Studio before relying on it for production traffic. Do not send private WhatsApp images to an external AI provider without appropriate notice and consent.
 ### Media downloads: self-hosted Cobalt
 
 Cobalt is open-source software, but its maintainers say there is no shared public pre-hosted API intended for third-party integrations. The safe free-software path is to deploy your own authorized Cobalt instance, then set `MEDIA_PROVIDER_URL`, optional `MEDIA_PROVIDER_TOKEN`, and `MEDIA_ALLOWED_DOWNLOAD_HOSTS`. Hosting still consumes compute/bandwidth; a free host may sleep, throttle, or reject large media. Never use an untrusted public downloader endpoint.
@@ -35,7 +45,7 @@ Spotify is metadata/link preview only; the bot does not download Spotify audio. 
 
 Required: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_ENCRYPTION_KEY`, `VIP_CODE_PEPPER`, `OWNER_NUMBER`, `OWNER_AUTH_USER_IDS`, `DASHBOARD_ORIGIN`, `PAIRING_CODE`.
 
-Recommended optional free AI: `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_VISION_MODEL`, `AI_REQUEST_TIMEOUT_MS`.
+Recommended optional AI: `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_VISION_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_VISION_MODEL`, `AI_REQUEST_TIMEOUT_MS`.
 
 Optional media: `MEDIA_PROVIDER_URL`, `MEDIA_PROVIDER_TOKEN`, `MEDIA_PROVIDER_AUTH_SCHEME`, `MEDIA_ALLOWED_DOWNLOAD_HOSTS`, and `YOUTUBE_API_KEY`.
 
