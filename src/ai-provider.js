@@ -5,8 +5,9 @@ const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 function getAIConfig(options = {}) {
   const provider = String(process.env.AI_PROVIDER || 'openrouter').trim().toLowerCase();
   const isGemini = ['gemini', 'google', 'google-gemini'].includes(provider);
-  const baseUrl = String(process.env.AI_BASE_URL || (isGemini ? GEMINI_BASE_URL : provider === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1')).trim().replace(/\\/+$/, '');
-  const apiKey = String(process.env.AI_API_KEY || (isGemini ? process.env.GEMINI_API_KEY : '') || (provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : '') || (provider === 'openai' ? process.env.OPENAI_API_KEY : '') || '').trim();
+  const configuredBaseUrl = String(process.env.AI_BASE_URL || '').trim().replace(/\/+$/, '');
+  const baseUrl = isGemini ? (configuredBaseUrl && configuredBaseUrl !== 'https://openrouter.ai/api/v1' ? configuredBaseUrl : GEMINI_BASE_URL) : (configuredBaseUrl || (provider === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'https://api.openai.com/v1'));
+  const apiKey = String(isGemini ? (process.env.GEMINI_API_KEY || process.env.AI_API_KEY) : (process.env.AI_API_KEY || (provider === 'openrouter' ? process.env.OPENROUTER_API_KEY : '') || (provider === 'openai' ? process.env.OPENAI_API_KEY : '')) || '').trim();
   const model = String(options.model || (options.vision ? (process.env.AI_VISION_MODEL || (isGemini ? process.env.GEMINI_VISION_MODEL : '')) : (process.env.AI_MODEL || (isGemini ? process.env.GEMINI_MODEL : ''))) || (provider === 'openrouter' ? (options.vision ? '' : 'openrouter/free') : isGemini ? 'gemini-2.5-flash' : '')).trim();
   if (!['openrouter', 'openai', 'gemini', 'google', 'google-gemini'].includes(provider)) return { configured: false, provider, baseUrl, model, error: 'Unsupported AI_PROVIDER. Use openrouter, openai or gemini.' };
   if (!apiKey) return { configured: false, provider, baseUrl, model };
@@ -23,11 +24,11 @@ function extractAIText(payload) {
   for (const item of Array.isArray(payload?.output) ? payload.output : []) {
     for (const content of Array.isArray(item?.content) ? item.content : []) if (typeof content?.text === 'string') parts.push(content.text);
   }
-  return parts.join('\\n').trim();
+  return parts.join('\n').trim();
 }
 
 function extractGeminiText(payload) {
-  return (Array.isArray(payload?.candidates) ? payload.candidates : []).flatMap(candidate => Array.isArray(candidate?.content?.parts) ? candidate.content.parts : []).filter(part => typeof part?.text === 'string').map(part => part.text).join('\\n').trim();
+  return (Array.isArray(payload?.candidates) ? payload.candidates : []).flatMap(candidate => Array.isArray(candidate?.content?.parts) ? candidate.content.parts : []).filter(part => typeof part?.text === 'string').map(part => part.text).join('\n').trim();
 }
 
 function toGeminiContents(input) {
@@ -41,9 +42,9 @@ function toGeminiContents(input) {
       if (typeof part?.text === 'string') return { text: part.text };
       if (part?.type === 'input_image' || part?.type === 'image_url') {
         const imageUrl = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
-        const match = typeof imageUrl === 'string' && imageUrl.match(/^data:([a-z0-9.+-]+\\/[a-z0-9.+-]+);base64,([a-z0-9+/=\\s]+)$/i);
+        const match = typeof imageUrl === 'string' && imageUrl.match(/^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
         if (!match) throw new Error('Gemini image input must be a base64 data URL.');
-        return { inlineData: { mimeType: match[1], data: match[2].replace(/\\s/g, '') } };
+        return { inlineData: { mimeType: match[1], data: match[2].replace(/\s/g, '') } };
       }
       throw new Error('Unsupported Gemini input content. Use text or a base64 image data URL.');
     });
