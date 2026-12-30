@@ -18,7 +18,7 @@ test('multi-server registry supports 500 server records and resource telemetry',
  const source=fs.readFileSync(path.join(root,'src/server-registry.js'),'utf8');
  const schema=fs.readFileSync(path.join(root,'supabase-schema.sql'),'utf8');
  assert.match(source,/limit\(500\)/); assert.match(source,/cpu_percent/); assert.match(source,/memory_used_bytes/);
- assert.match(source,/uptime_seconds/); assert.match(source,/latency_ms/); assert.match(source,/selectTarget/); assert.match(source,/candidateUrl/); assert.match(source,/^https:/); assert.match(source,/getServerId/);
+ assert.match(source,/uptime_seconds/); assert.match(source,/latency_ms/); assert.match(source,/selectTarget/); assert.ok(source.includes('candidateUrl')); assert.ok(source.includes('const baseUrl=/^https:')); assert.match(source,/getServerId/);
  assert.match(schema,/create table if not exists public\.bot_servers/); assert.match(schema,/create table if not exists public\.bot_server_events/);
 });
 
@@ -40,4 +40,13 @@ test('orphaned WhatsApp sessions recover only through the shared lease manager',
  assert.match(source,/async function recoverOrphanedSessions/);
  assert.match(source,/await openSession\(row\.phone_number, \{ requestCode: false \}\)/);
  assert.match(api,/recoverOrphanedSessions\(\)/); assert.match(source,/store\.claim\(sessionId, leaseOwnerId/);
+});
+
+test('WhatsApp sessions are attributed to the host that currently owns their lease',()=>{
+ const store=fs.readFileSync(path.join(root,'src/storage/session-store.js'),'utf8');
+ const schema=fs.readFileSync(path.join(root,'supabase-schema.sql'),'utf8');
+ const api=fs.readFileSync(path.join(root,'src/index.js'),'utf8');
+ assert.match(store,/server_id: session\.server_id \|\| getServerId\(\)/);
+ assert.match(schema,/add column if not exists server_id text/);
+ assert.match(api,/servers\/:serverId\/sessions/);
 });
