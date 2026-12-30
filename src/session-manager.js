@@ -264,6 +264,27 @@ async function restoreSessions() {
     }
   }
 }
+async function recoverOrphanedSessions() {
+  const rows = await store.list();
+  const candidates = rows.filter(row => ['online','connecting','offline'].includes(row.status) && !sessions.has(row.session_id));
+  let recovered = 0;
+  for (const row of candidates) {
+    if (sessions.size >= maxSessions) break;
+    try {
+      await openSession(row.phone_number, { requestCode: false });
+      recovered += 1;
+    } catch (error) {
+      // A live lease means another host still owns the session. Only a host
+      // that can claim the expired lease may restore it.
+      if (!String(error?.message || '').includes('active on another bot host') &&
+          !String(error?.message || '').includes('reached its')) {
+        logger.warn({ err:error, sessionId:row.session_id }, 'Orphaned session recovery attempt failed');
+      }
+    }
+  }
+  return { checked:candidates.length, recovered };
+}
+
 async function resumeSession(sessionId) {
   const saved = await store.get(sessionId);
   if (!saved || saved.status === 'removed' || saved.status === 'logged_out') throw new Error('This WhatsApp session cannot be resumed. Pair the account again.');
@@ -315,4 +336,4 @@ function sessionSummary() {
   const values = [...sessions.values()];
   return { total: values.length, online: values.filter(s => s.status === 'online').length, offline: values.filter(s => s.status !== 'online').length, capacity: maxSessions, available: Math.max(0, maxSessions - values.length) };
 }
-module.exports = { startPairing, restoreSessions, resumeSession, listSessions, listSessionEvents, claimSession, setSessionClaimToken, listSessionsForOwner, stopSession, stopAllSessions, sendMessageToNumber, sessionSummary, normalizePhone, sessionIdForNumber };
+module.exports = { startPairing, restoreSessions, recoverOrphanedSessions, resumeSession, listSessions, listSessionEvents, claimSession, setSessionClaimToken, listSessionsForOwner, stopSession, stopAllSessions, sendMessageToNumber, sessionSummary, normalizePhone, sessionIdForNumber };
