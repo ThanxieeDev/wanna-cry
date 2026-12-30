@@ -60,6 +60,15 @@ app.post('/internal/pairing/start', async (req,res)=>{
   try{const phone=normalizePhoneNumber(req.body?.phoneNumber,req.body?.country);const result=await startPairing(phone);res.status(201).json({sessionId:result.sessionId,pairingCode:result.pairingCode,serverId:serverRegistry.serverId});}
   catch(error){res.status(409).json({error:error.message||'Remote pairing failed.'});}
 });
+app.post('/internal/session/stop', async (req,res)=>{
+  if(!validClusterSecret(req))return res.status(401).json({error:'Cluster authentication required.'});
+  try{
+    const sessionId=String(req.body?.sessionId||'');
+    if(!/^wa_[a-f0-9]{40}$/.test(sessionId))return res.status(400).json({error:'Invalid session identifier.'});
+    const result=await stopSession(sessionId,true);
+    res.json({success:Boolean(result.success)});
+  }catch(error){res.status(409).json({error:error.message||'Remote session cleanup failed.'});}
+});
 app.get('/api/dashboard/servers', requireAuth, requireOwner, async (_req,res)=>{
   try{res.json({servers:await serverRegistry.listServers(),currentServerId:serverRegistry.serverId,registeredCapacity:serverRegistry.capacity});}
   catch(error){logger.error({err:error},'Server registry list failed');res.status(503).json({error:'Server registry temporarily unavailable.'});}
@@ -169,7 +178,14 @@ app.post('/api/pairing/start', pairingRateLimit, async (req, res) => {
     const claimToken=require('node:crypto').randomBytes(32).toString('base64url');
     const claimHash=require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
     const prepared=await setSessionClaimToken(result.sessionId,claimHash);
-    if(!prepared)throw new Error('Pairing could not be securely linked to an account. Please retry.');
+    if(!prepared){
+      if(target&&target.server_id!==serverRegistry.serverId&&process.env.BOT_CLUSTER_SECRET){
+        await fetch(new URL('/internal/session/stop',target.base_url),{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${process.env.BOT_CLUSTER_SECRET}`},body:JSON.stringify({sessionId:result.sessionId}),signal:AbortSignal.timeout(15_000)}).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Remote pairing cleanup failed'));
+      }else{
+        await stopSession(result.sessionId,true).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Unclaimable pairing cleanup failed'));
+      }
+      throw new Error('Pairing could not be securely linked to an account. Please retry.');
+    }
     res.status(201).json({sessionId:result.sessionId,pairingCode:result.pairingCode,claimToken,serverId:result.serverId||serverRegistry.serverId,
       instructions:'Open WhatsApp → Linked devices → Link a device → Link with phone number instead, then enter this code. Sign in to your dashboard to attach this session to your account.'});
   }catch(error){logger.warn({err:error},'WhatsApp pairing request failed');res.status(409).json({error:error.message||'Could not start pairing. Please retry.'});}
