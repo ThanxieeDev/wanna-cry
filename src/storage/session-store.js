@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { createClient } = require('@supabase/supabase-js');
+const { getServerId } = require('../server-registry');
 
 function required(name) {
   const value = process.env[name];
@@ -40,7 +41,7 @@ function createSessionStore() {
       if (!session?.session_id || !session?.phone_number) throw new Error('A WhatsApp session ID and phone number are required.');
       // Update only supplied fields. A read/merge/upsert cycle can race with an
       // account claim and accidentally restore an old claim_token_hash or owner.
-      const payload = { ...session, updated_at: new Date().toISOString() };
+      const payload = { ...session, server_id: session.server_id || getServerId(), updated_at: new Date().toISOString() };
       const { data: existing, error: readError } = await db.from('bot_sessions')
         .select('session_id').eq('session_id', session.session_id).maybeSingle();
       if (readError) throw new Error(`Could not read WhatsApp session before update: ${readError.message}`);
@@ -51,7 +52,7 @@ function createSessionStore() {
     },
     async list() {
       const { data, error } = await db.from('bot_sessions')
-        .select('session_id,phone_number,status,created_at,connected_at,last_seen_at,disconnected_at')
+        .select('session_id,phone_number,status,server_id,created_at,connected_at,last_seen_at,disconnected_at')
         .neq('status', 'removed').order('created_at', { ascending: false }).limit(500);
       if (error) throw new Error(`Could not list WhatsApp sessions: ${error.message}`);
       return data || [];
@@ -81,7 +82,7 @@ function createSessionStore() {
       return data || null;
     },
     async listForOwner(ownerUserId) {
-      const { data, error } = await db.from('bot_sessions').select('session_id,phone_number,status,created_at,connected_at,last_seen_at,disconnected_at').eq('owner_user_id', ownerUserId).neq('status', 'removed').order('created_at', { ascending: false }).limit(100);
+      const { data, error } = await db.from('bot_sessions') .select('session_id,phone_number,status,server_id,created_at,connected_at,last_seen_at,disconnected_at').eq('owner_user_id', ownerUserId).neq('status', 'removed').order('created_at', { ascending: false }).limit(100);
       if (error) throw new Error(`Could not list your WhatsApp sessions: ${error.message}`);
       return data || [];
     },
