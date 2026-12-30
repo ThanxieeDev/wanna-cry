@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const { createClient } = require('@supabase/supabase-js');
 function getServerId() {
-  const baseUrl=String(process.env.BOT_SERVER_URL||process.env.RENDER_EXTERNAL_URL||'').replace(/\\/$/,'');
+  const baseUrl=String(process.env.BOT_SERVER_URL||process.env.RENDER_EXTERNAL_URL||'').replace(/\/$/,'');
   const identity=String(process.env.BOT_SERVER_ID||process.env.RENDER_SERVICE_ID||baseUrl||'local-thanxiee-server');
   return /^[a-zA-Z0-9_-]{3,100}$/.test(identity)?identity:'srv_'+crypto.createHash('sha256').update(identity).digest('hex').slice(0,24);
 }
