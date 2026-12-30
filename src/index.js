@@ -27,7 +27,7 @@ app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return res.sendStatus(origin && allowedDashboardOrigins.includes(origin) ? 204 : 403);
   next();
 });
-app.get('/', (_req, res) => res.json({ name: 'WANNA CRY', service: 'WhatsApp bot', status: 'running' }));
+app.get('/', (_req, res) => res.json({ name: 'WANNA-CRY THANXIEE', service: 'WhatsApp bot', status: 'running' }));
 app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 'WANNA-CRY THANXIEE', sessions: sessionSummary(), uptimeSeconds: Math.floor(process.uptime()) }));
 async function requireAuth(req, res, next) {
   const authorization = String(req.get('authorization') || '');
