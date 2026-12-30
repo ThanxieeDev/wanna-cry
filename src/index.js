@@ -182,7 +182,7 @@ app.post('/api/pairing/start', pairingRateLimit, async (req, res) => {
       if(target&&target.server_id!==serverRegistry.serverId&&process.env.BOT_CLUSTER_SECRET){
         await fetch(new URL('/internal/session/stop',target.base_url),{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${process.env.BOT_CLUSTER_SECRET}`},body:JSON.stringify({sessionId:result.sessionId}),signal:AbortSignal.timeout(15_000)}).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Remote pairing cleanup failed'));
       }else{
-        await stopSession(result.sessionId,true).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Unclaimable pairing cleanup failed'));
+        await stopSession(result.sessionId, true).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Unclaimable pairing cleanup failed'));
       }
       throw new Error('Pairing could not be securely linked to an account. Please retry.');
     }
