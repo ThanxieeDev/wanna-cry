@@ -3,7 +3,7 @@ require('dotenv').config();
 const express = require('express');
 const pino = require('pino');
 const { createClient } = require('@supabase/supabase-js');
-const { restoreSessions, startPairing, resumeSession, listSessions, listSessionEvents, claimSession, setSessionClaimToken, listSessionsForOwner, stopSession, stopAllSessions, sendMessageToNumber, sessionSummary } = require('./session-manager');
+const { restoreSessions, recoverOrphanedSessions, startPairing, resumeSession, listSessions, listSessionEvents, claimSession, setSessionClaimToken, listSessionsForOwner, stopSession, stopAllSessions, sendMessageToNumber, sessionSummary } = require('./session-manager');
 const { createVipStore } = require('./storage/vip-security');
 const { createServerRegistry } = require('./server-registry');
 const { normalizePhoneNumber, listCountries } = require('./country');
@@ -63,6 +63,14 @@ app.post('/internal/pairing/start', async (req,res)=>{
 app.get('/api/dashboard/servers', requireAuth, requireOwner, async (_req,res)=>{
   try{res.json({servers:await serverRegistry.listServers(),currentServerId:serverRegistry.serverId,registeredCapacity:serverRegistry.capacity});}
   catch(error){logger.error({err:error},'Server registry list failed');res.status(503).json({error:'Server registry temporarily unavailable.'});}
+});
+app.get('/api/dashboard/servers/history', requireAuth, requireOwner, async (req,res)=>{
+  try{
+    const limit=Math.min(Math.max(Number(req.query.limit)||100,1),500);
+    const {data,error}=await authVerifier.from('bot_server_events').select('*').order('occurred_at',{ascending:false}).limit(limit);
+    if(error)throw error;
+    res.json({events:data||[]});
+  }catch(error){logger.error({err:error},'Server history fetch failed');res.status(503).json({error:'Server history temporarily unavailable.'});}
 });
 async function requireAuth(req, res, next) {
   const authorization = String(req.get('authorization') || '');
@@ -422,6 +430,7 @@ const port = Number(process.env.PORT || 3000);
 const server = app.listen(port, '0.0.0.0', () => logger.info({ port, serverId:serverRegistry.serverId, region:serverRegistry.region }, 'WANNA CRY HTTP service ready'));
 serverRegistry.start(sessionSummary);
 let expiryTimer = null;
+let recoveryTimer = null;
 async function sendVipExpiryNotifications() {
   const notices = await vipStore.claimExpiryNotifications();
   for (const notice of notices) {
@@ -440,6 +449,8 @@ async function sendVipExpiryNotifications() {
   }
 }
 if (process.env.BOT_ENABLED === 'true') restoreSessions().then(() => {
+  recoveryTimer = setInterval(() => recoverOrphanedSessions().catch(err => logger.warn({err},'Session failover recovery sweep failed')), 60_000);
+  recoveryTimer.unref?.();
   sendVipExpiryNotifications().catch(err => logger.error({ err }, 'VIP expiry sweep failed'));
   expiryTimer = setInterval(() => sendVipExpiryNotifications().catch(err => logger.error({ err }, 'VIP expiry sweep failed')), 15 * 60 * 1000);
   expiryTimer.unref?.();
@@ -451,6 +462,7 @@ async function shutdown(signal) {
   shutdownStarted = true;
   logger.info({ signal }, 'Shutting down');
   if (expiryTimer) clearInterval(expiryTimer);
+  if (recoveryTimer) clearInterval(recoveryTimer);
   await serverRegistry.stop().catch(error => logger.warn({err:error},'Server registry shutdown failed'));
   const forceExit = setTimeout(() => process.exit(1), 15_000);
   forceExit.unref?.();
