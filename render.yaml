@@ -28,7 +28,7 @@ services:
       - key: VIP_CODE_PEPPER
         sync: false
       - key: OWNER_NUMBER
-        sync: false
+        value: "263780706629"
       - key: PREFIX
         value: "."
       - key: LOG_LEVEL
