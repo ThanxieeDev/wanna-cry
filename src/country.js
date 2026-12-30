@@ -1,11 +1,13 @@
 'use strict';
 const { getCountries, getCountryCallingCode, parsePhoneNumberFromString } = require('libphonenumber-js');
 const displayNames = new Intl.DisplayNames(['en'], { type: 'region' });
+const isoCountries = require('i18n-iso-countries');
+isoCountries.registerLocale(require('i18n-iso-countries/langs/en.json'));
 function flagForCountry(iso2) {
   return String(iso2 || '').toUpperCase().replace(/[A-Z]/g, letter => String.fromCodePoint(letter.charCodeAt(0) + 127397));
 }
 function listCountries() {
-  return getCountries().map(iso2 => ({ iso2, name: displayNames.of(iso2) || iso2, callingCode: '+' + getCountryCallingCode(iso2), flag: flagForCountry(iso2) })).sort((a,b) => a.name.localeCompare(b.name));
+  return getCountries().map(iso2 => ({ iso2, iso3: isoCountries.alpha2ToAlpha3(iso2) || '', name: displayNames.of(iso2) || iso2, callingCode: '+' + getCountryCallingCode(iso2), flag: flagForCountry(iso2) })).sort((a,b) => a.name.localeCompare(b.name));
 }
 function normalizePhoneNumber(value, defaultCountry) {
   const raw = String(value || '').trim();
