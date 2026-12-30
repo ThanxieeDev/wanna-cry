@@ -28,6 +28,12 @@ Render Free also has an ephemeral filesystem: local files are lost on restarts, 
 
 Render Free Postgres is not selected as the primary database; its free database instances expire after 30 days and do not provide backups.
 
+## Free persistent-disk candidate: Railway Free
+
+Railway currently documents a no-credit-card Free plan with $5 of monthly usage credit, one 0.5 GB persistent volume, up to three services per project, and 0.5 GB RAM per service. Free container services sleep after 5–10 minutes without outbound traffic. Railway specifically notes that a bot holding an outbound WebSocket can keep the service awake, which makes it worth testing with Baileys; however, the $5 credit is a hard usage budget and services stop when it is exhausted. Railway Free has no region selection, so latency and WhatsApp connectivity must be measured. This is a candidate for a secondary/alternative bot host, not a guarantee of free 24/7 production.
+
+For this project, keep encrypted Baileys credentials in Supabase as the source of truth even if a Railway volume is mounted. The volume can hold temporary files, logs, or a local cache, but must not become the only copy of auth credentials. Railway volumes persist across deploys/restarts; the Free plan volume is 0.5 GB. Configure a mount path such as `/data` in Railway and set `BOT_SERVER_ID`, `BOT_SERVER_REGION`, `BOT_SERVER_URL`, and the shared `BOT_CLUSTER_SECRET` in every host.
+
 ## Optional independent object backup: Backblaze B2
 
 Backblaze B2 offers an S3-compatible object-storage API and advertises 10 GB of free storage with no credit card required to start. It is suitable as a second copy of user media, generated assets and encrypted backup archives. It is not a replacement for the transactional Supabase Postgres database or the live WhatsApp auth store.
@@ -43,6 +49,12 @@ Firebase Firestore can be considered later for a separate document-oriented feat
 ## Backup procedure
 
 Supabase Free does not include automatic database backups. Before production use, export the Supabase database and Storage objects on a schedule, encrypt the export, keep at least one copy outside the Supabase project, and store `AUTH_ENCRYPTION_KEY` separately in a secure password manager. A database backup without the encryption key cannot restore WhatsApp sessions. Never commit `.env`, raw auth data, service-role keys or unencrypted backups to GitHub.
+
+## Render idle mitigation and recovery
+
+The bot cannot force Render Free to ignore its idle policy or restart itself while the platform has stopped the process. An external uptime monitor can request `GET /health` every 10–12 minutes to reset the inactivity timer while the service is reachable. This uses nearly all of Render's 750 monthly free instance-hours if run continuously (about 720 hours in a 30-day month), and Render may still restart or suspend the service. Treat this as a temporary best-effort workaround, not a production uptime guarantee. A scheduled request does not restore a stopped process without waking it; the first request causes the cold start.
+
+The application now heartbeats server records to Supabase and can recover abandoned WhatsApp sessions by attempting to acquire their expired database leases. Session recovery remains safe because only one host can own a live lease. The owner dashboard can query server status and event history. Multi-host pairing dispatch requires the same high-entropy `BOT_CLUSTER_SECRET` on all hosts and each host must publish a reachable `BOT_SERVER_URL`.
 
 ## Scaling path
 
