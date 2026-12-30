@@ -13,6 +13,10 @@ services:
         value: 1
       - key: MAX_SESSIONS
         value: 2
+      - key: BOT_SERVER_REGION
+        value: unknown
+      - key: BOT_CLUSTER_SECRET
+        sync: false
       - key: BOT_ENABLED
         value: "true"
       - key: SUPABASE_URL
