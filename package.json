@@ -25,7 +25,8 @@
     "sharp": "^0.34.5",
     "ffmpeg-static": "^5.2.0",
     "jsqr": "^1.4.0",
-    "@aws-sdk/client-s3": "^3.800.0"
+    "@aws-sdk/client-s3": "^3.800.0",
+    "libphonenumber-js": "^1.11.20"
   },
   "devDependencies": {
     "javascript-obfuscator": "^5.12.1"
