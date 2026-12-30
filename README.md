@@ -30,10 +30,9 @@ Some features require external services or API credentials.
 
 ```bash
 npm install
-cp .env.example .env
 ```
 
-Add the required values to `.env`, then prepare the database using `supabase-schema.sql`.
+Configure the required environment variables on your machine or hosting provider. Apply `supabase-schema.sql` to your Supabase project.
 
 Run locally:
 
@@ -45,19 +44,13 @@ npm run start:dev
 
 ## Deployment
 
-Build and start the release:
-
 ```bash
 npm run build:release
 npm start
 ```
 
-Configure production secrets in your hosting provider. Never commit `.env`, API keys or WhatsApp session credentials.
+Never commit environment files, API keys or WhatsApp session credentials.
 
 ## Developer
 
-**THANXIE DEV**
-
-[GitHub](https://github.com/ThanxieeDev)
-
-</div>
+**THANXIE DEV** · [GitHub](https://github.com/ThanxieeDev)
