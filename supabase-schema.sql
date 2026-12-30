@@ -627,3 +627,7 @@ revoke all on public.bot_servers,public.bot_server_events from public,anon,authe
 grant select,insert,update on public.bot_servers to service_role;
 grant select,insert on public.bot_server_events to service_role;
 grant usage,select on sequence public.bot_server_events_id_seq to service_role;
+
+-- Attribute each paired WhatsApp account to its current host for server dashboards.
+alter table public.bot_sessions add column if not exists server_id text;
+create index if not exists bot_sessions_server_status_idx on public.bot_sessions(server_id,status);
