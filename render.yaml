@@ -49,6 +49,12 @@ services:
         value: openrouter/free
       - key: AI_VISION_MODEL
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_VISION_MODEL
+        sync: false
       - key: AI_REQUEST_TIMEOUT_MS
         value: 30000
       - key: MEDIA_PROVIDER_URL
