@@ -11,7 +11,7 @@ function listCountries() {
 }
 function normalizePhoneNumber(value, defaultCountry) {
   const input = String(value || '').trim();
-  const compact = input.replace(/[\\s()-]/g, '');
+  const compact = input.replace(/[\s()-]/g, '');
   const country = String(defaultCountry || '').toUpperCase();
   const raw = compact.startsWith('+') ? compact : (/^[0-9]{8,15}$/.test(compact) && !/^[A-Z]{2}$/.test(country) ? '+' + compact : compact);
   if (!raw) throw new Error('Enter a WhatsApp phone number.');
