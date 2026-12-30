@@ -5,6 +5,8 @@ const pino = require('pino');
 const { createClient } = require('@supabase/supabase-js');
 const { restoreSessions, startPairing, resumeSession, listSessions, listSessionEvents, claimSession, setSessionClaimToken, listSessionsForOwner, stopSession, stopAllSessions, sendMessageToNumber, sessionSummary } = require('./session-manager');
 const { createVipStore } = require('./storage/vip-security');
+const { createServerRegistry } = require('./server-registry');
+const { normalizePhoneNumber, listCountries } = require('./country');
 const { requestAIResponse, isAIConfigured, getAIConfig } = require('./ai-provider');
 const vipStore = createVipStore();
 const authVerifier = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -18,6 +20,7 @@ if (process.env.OWNER_AUTH_USER_IDS && ownerUserIds.size === 0) {
 const app = express();
 app.use(express.json({ limit: '16kb' }));
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const serverRegistry = createServerRegistry({ logger: logger.child({ module: 'server-registry' }) });
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 // Baseline API security headers. Dashboard access still requires a verified
@@ -45,7 +48,22 @@ app.use((req, res, next) => {
   next();
 });
 app.get('/', (_req, res) => res.json({ name: 'WANNA-CRY THANXIEE', service: 'WhatsApp bot', status: 'running' }));
-app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 'WANNA-CRY THANXIEE', sessions: sessionSummary(), uptimeSeconds: Math.floor(process.uptime()) }));
+app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 'WANNA-CRY THANXIEE', serverId: serverRegistry.serverId, region: serverRegistry.region, sessions: sessionSummary(), uptimeSeconds: Math.floor(process.uptime()) }));
+app.get('/api/countries', (_req, res) => res.json({ countries: listCountries() }));
+function validClusterSecret(req) {
+  const expected=String(process.env.BOT_CLUSTER_SECRET||''), supplied=String(req.get('authorization')||'').replace(/^Bearer\\s+/i,'');
+  if(!expected||!supplied)return false;const a=Buffer.from(expected),b=Buffer.from(supplied);
+  return a.length===b.length&&require('node:crypto').timingSafeEqual(a,b);
+}
+app.post('/internal/pairing/start', async (req,res)=>{
+  if(!validClusterSecret(req))return res.status(401).json({error:'Cluster authentication required.'});
+  try{const phone=normalizePhoneNumber(req.body?.phoneNumber,req.body?.country);const result=await startPairing(phone);res.status(201).json({sessionId:result.sessionId,pairingCode:result.pairingCode,serverId:serverRegistry.serverId});}
+  catch(error){res.status(409).json({error:error.message||'Remote pairing failed.'});}
+});
+app.get('/api/dashboard/servers', requireAuth, requireOwner, async (_req,res)=>{
+  try{res.json({servers:await serverRegistry.listServers(),currentServerId:serverRegistry.serverId,registeredCapacity:serverRegistry.capacity});}
+  catch(error){logger.error({err:error},'Server registry list failed');res.status(503).json({error:'Server registry temporarily unavailable.'});}
+});
 async function requireAuth(req, res, next) {
   const authorization = String(req.get('authorization') || '');
   const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
@@ -109,21 +127,25 @@ function pairingRateLimit(req, res, next) {
 }
 app.post('/api/pairing/start', pairingRateLimit, async (req, res) => {
   try {
-    const phone = String(req.body?.phoneNumber || '').replace(/\D/g, '');
-    if (phone.length < 8 || phone.length > 15) return res.status(400).json({ error: 'Enter a valid international number including country code.' });
-    const result = await startPairing(phone);
-    const claimToken = require('node:crypto').randomBytes(32).toString('base64url');
-    const claimHash = require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
-    const prepared = await setSessionClaimToken(result.sessionId, claimHash);
-    if (!prepared) {
-      await stopSession(result.sessionId, true).catch(cleanupError => logger.error({ err: cleanupError, sessionId: result.sessionId }, 'Unclaimable pairing cleanup failed'));
-      throw new Error('Pairing could not be securely linked to an account. Please retry.');
-    }
-    res.status(201).json({ sessionId: result.sessionId, pairingCode: result.pairingCode, claimToken, instructions: 'Open WhatsApp → Linked devices → Link a device → Link with phone number instead, then enter this code. Sign in to your dashboard to attach this session to your account.' });
-  } catch (error) {
-    logger.warn({ err: error }, 'WhatsApp pairing request failed');
-    res.status(409).json({ error: error.message || 'Could not start pairing. Please retry.' });
-  }
+    const phone=normalizePhoneNumber(req.body?.phoneNumber,req.body?.country);
+    let result;
+    const target=await serverRegistry.selectTarget().catch(error=>{logger.warn({err:error},'Server selection unavailable; using this host');return null;});
+    if(target&&target.server_id!==serverRegistry.serverId&&process.env.BOT_CLUSTER_SECRET){
+      const response=await fetch(new URL('/internal/pairing/start',target.base_url),{
+        method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${process.env.BOT_CLUSTER_SECRET}`},
+        body:JSON.stringify({phoneNumber:phone}),signal:AbortSignal.timeout(60_000)
+      });
+      const payload=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(payload.error||`Selected server rejected pairing (${response.status}).`);
+      result=payload;
+    }else result=await startPairing(phone);
+    const claimToken=require('node:crypto').randomBytes(32).toString('base64url');
+    const claimHash=require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
+    const prepared=await setSessionClaimToken(result.sessionId,claimHash);
+    if(!prepared)throw new Error('Pairing could not be securely linked to an account. Please retry.');
+    res.status(201).json({sessionId:result.sessionId,pairingCode:result.pairingCode,claimToken,serverId:result.serverId||serverRegistry.serverId,
+      instructions:'Open WhatsApp → Linked devices → Link a device → Link with phone number instead, then enter this code. Sign in to your dashboard to attach this session to your account.'});
+  }catch(error){logger.warn({err:error},'WhatsApp pairing request failed');res.status(409).json({error:error.message||'Could not start pairing. Please retry.'});}
 });
 
 // Authenticated dashboard Chat Centre API. All queries are scoped to the signed-in user.
@@ -397,7 +419,8 @@ app.post('/api/dashboard/vip-members/revoke', requireAuth, requireOwner, vipMuta
   } catch (error) { logger.error({ err: error }, 'Dashboard VIP revoke failed'); res.status(503).json({ error: 'Could not revoke VIP access.' }); }
 });
 const port = Number(process.env.PORT || 3000);
-const server = app.listen(port, '0.0.0.0', () => logger.info({ port }, 'WANNA CRY HTTP service ready'));
+const server = app.listen(port, '0.0.0.0', () => logger.info({ port, serverId:serverRegistry.serverId, region:serverRegistry.region }, 'WANNA CRY HTTP service ready'));
+serverRegistry.start(sessionSummary);
 let expiryTimer = null;
 async function sendVipExpiryNotifications() {
   const notices = await vipStore.claimExpiryNotifications();
@@ -428,6 +451,7 @@ async function shutdown(signal) {
   shutdownStarted = true;
   logger.info({ signal }, 'Shutting down');
   if (expiryTimer) clearInterval(expiryTimer);
+  await serverRegistry.stop().catch(error => logger.warn({err:error},'Server registry shutdown failed'));
   const forceExit = setTimeout(() => process.exit(1), 15_000);
   forceExit.unref?.();
   try { await stopAllSessions(); }
