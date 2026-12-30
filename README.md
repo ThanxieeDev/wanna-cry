@@ -14,6 +14,14 @@
 
 WANNA-CRY THANXIEE is a WhatsApp bot with multi-user pairing, session management, group tools, media utilities and optional AI integrations.
 
+## Stack
+
+<p align="center">
+  <img alt="Node.js" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white">
+  <img alt="WhatsApp" src="https://img.shields.io/badge/WhatsApp-Baileys-25D366?logo=whatsapp&logoColor=white">
+  <img alt="Supabase" src="https://img.shields.io/badge/Supabase-Storage-3FCF8E?logo=supabase&logoColor=white">
+</p>
+
 ## Features
 
 - Multi-user WhatsApp pairing and isolated sessions
@@ -53,4 +61,9 @@ Never commit environment files, API keys or WhatsApp session credentials.
 
 ## Developer
 
-**THANXIE DEV** · [GitHub](https://github.com/ThanxieeDev)
+**THANXIE DEV**
+
+<p align="center">
+  <a href="https://github.com/ThanxieeDev"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-ThanxieeDev-181717?logo=github&logoColor=white"></a>
+  <a href="https://wa.me/263780706629"><img alt="WhatsApp" src="https://img.shields.io/badge/WhatsApp-Owner-25D366?logo=whatsapp&logoColor=white"></a>
+</p>
