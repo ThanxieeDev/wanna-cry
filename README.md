@@ -8,7 +8,7 @@
 
 Built by **THANXIEE DEV**
 
-[Dashboard](https://thanxie-dev.vercel.app) · [Bot source](https://github.com/ThanxieeDev/wanna-cry) · [Support](https://wa.me/263780706629)
+[Dashboard](https://thanxie-dev.vercel.app) · [Portfolio](https://thanxie-dev.vercel.app/portfolio.html) · [Bot source](https://github.com/ThanxieeDev/wanna-cry) · [Support](https://wa.me/263780706629)
 
 <a href="https://wa.me/263780706629"><img src="assets/whatsapp.svg" width="42" height="42" alt="WhatsApp"></a>
 &nbsp;&nbsp;
@@ -41,6 +41,10 @@ Configure deployment secrets in Render. Never commit `.env`, API keys or WhatsAp
 ## Dashboard
 
 Manage your connected account at **[thanxie-dev.vercel.app](https://thanxie-dev.vercel.app)**.
+
+## Portfolio
+
+Explore the [THANXIEE DEV portfolio](https://thanxie-dev.vercel.app/portfolio.html) for current projects and contact links.
 
 ## Links
 
