@@ -165,10 +165,10 @@ function pairingRateLimit(req, res, next) {
 app.post('/api/pairing/start', pairingRateLimit, async (req, res) => {
   try {
     const phone = normalizePhoneNumber(req.body?.phoneNumber, req.body?.country);
-    const candidates = await serverRegistry.selectTargets().catch(error => {
+    const candidates = (await serverRegistry.selectTargets().catch(error => {
       logger.warn({ err: error }, 'Server selection unavailable; trying this host');
       return [];
-    });
+    })).filter(candidate => candidate.server_id === serverRegistry.serverId || Boolean(process.env.BOT_CLUSTER_SECRET));
     let result = null;
     let selectedTarget = null;
     let lastError = null;
