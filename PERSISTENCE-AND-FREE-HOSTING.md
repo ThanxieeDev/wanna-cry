@@ -64,3 +64,35 @@ After updating the repository, run the full `supabase-schema.sql` in the Supabas
 2. Measure RAM, reconnect stability, Supabase database/storage usage and message throughput with multiple accounts.
 3. If the service sleeps or exceeds free quotas, move to an always-on service and a backup plan before adding more paired accounts.
 4. Add a second storage provider only for a concrete need (for example, separate immutable backups), not as a second live source of truth.
+
+
+## Free-platform fit review (checked 1 January 2027)
+
+The bot worker must run as a persistent Node.js process with an outbound WhatsApp WebSocket. A static site or short-lived request function cannot host the Baileys socket. Provider free tiers are useful for testing and best-effort availability, but none of the options below provides a production uptime guarantee.
+
+| Provider | Current free allowance / restriction | Decision for THANXIEE |
+|---|---|---|
+| Railway Free | $5 of monthly usage, no card; up to 3 services, 1 vCPU / 0.5 GB RAM per service, 0.5 GB volume. Containers sleep after 5–10 minutes without outbound traffic; a live outbound WebSocket can keep a service awake, but all compute, RAM, egress and volume charges draw from the $5 cap. | Best no-card worker experiment. Measure real Baileys usage; service stops when monthly credit is exhausted. |
+| Render Free | 750 free instance-hours per workspace/month. Free web services spin down after 15 minutes without inbound HTTP/WebSocket traffic, and local filesystem changes are lost on spin-down/redeploy. Free instances are explicitly not intended for production. | Keep for API/testing only; do not promise persistent WhatsApp sessions. |
+| Koyeb Free | One free web service per organisation, 512 MB RAM, 0.1 vCPU and 2 GB SSD; no worker services or persistent volumes; scales to zero after one hour without traffic. | Not a dependable Baileys worker. |
+| Northflank Sandbox | Up to $20/month resource allowance and always-on services, but a valid payment method is required. | Exclude from the no-card deployment plan. |
+| Google Cloud Always Free | One eligible non-preemptible e2-micro VM in selected US regions, 30 GB standard disk and only 1 GB/month outbound transfer allowance for the VM. Billing-account eligibility and regional restrictions apply. | Optional experiment only; not a guaranteed free multi-worker fleet. |
+| Cloudflare Workers Free | 100,000 requests/day and 10 ms CPU/request. | Use for routing, webhooks and lightweight coordination only; not a permanent Baileys process. |
+| UptimeRobot Free | 50 monitors and 5-minute checks without a credit card. | Use for independent monitoring and alerts, not as a promise that a sleeping host stays awake. |
+
+Official references:
+- [Railway Free plan](https://docs.railway.com/pricing/free-plan)
+- [Render free services](https://render.com/docs/free)
+- [Koyeb free instance limits](https://www.koyeb.com/docs/reference/instances)
+- [Northflank pricing](https://northflank.com/pricing)
+- [Google Cloud Always Free compute limits](https://docs.cloud.google.com/free/docs/free-cloud-features)
+- [Cloudflare Workers pricing](https://www.cloudflare.com/plans/developer-platform-pricing/)
+- [UptimeRobot Free monitoring](https://uptimerobot.com/free-uptime-monitoring/)
+
+Do not deploy duplicate accounts or synthetic server records to evade provider limits. Each registry entry must represent a real, independently deployed worker with its own `BOT_SERVER_ID`, reachable HTTPS `BOT_SERVER_URL`, region, provider label and shared cluster secret. The dashboard's 500-record listing limit is a display page size, not proof that 500 workers can be run free.
+
+## Distributed scheduler improvements
+
+The server registry now records the declared provider in each worker's metadata and ranks eligible workers by session utilisation, CPU pressure, memory pressure and observed registry latency. Pairing dispatch tries healthy candidates in load order and continues to another candidate if a worker is unreachable. Remote dispatch is disabled unless `BOT_CLUSTER_SECRET` is configured. A failed or uncertain remote attempt remains protected by the database session lease, so the same WhatsApp session cannot safely start on a second worker while the first still owns its lease.
+
+This is best-effort failover, not zero-downtime migration: Baileys sockets cannot be moved live between machines. Recovery requires the old lease to expire, the previous worker to be fenced off, and the replacement worker to restore the encrypted auth state from Supabase.
