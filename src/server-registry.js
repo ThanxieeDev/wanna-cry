@@ -52,7 +52,7 @@ function createServerRegistry({ logger } = {}) {
   async function selectTargets({ excludeIds = [] } = {}) {
     const excluded=new Set(excludeIds.map(value=>String(value)));
     const list=(await listServers()).filter(s=>s.can_accept_sessions&&!excluded.has(String(s.server_id)));
-    const ratio=(used,total)=>Number.isFinite(Number(used))&&Number(total)>0?Math.max(0,Math.min(1,Number(used)/Number(total))):1;
+    const ratio=(used,total)=>used!==null&&used!==undefined&&used!==''&&Number.isFinite(Number(used))&&Number(total)>0?Math.max(0,Math.min(1,Number(used)/Number(total))):1;
     // Session load is the primary signal. CPU, memory pressure and observed
     // Supabase latency break ties so a nearly saturated host is not selected
     // merely because it has one fewer connected account.
