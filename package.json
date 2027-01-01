@@ -9,7 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "node dist/src/index.js",
+    "start": "node scripts/build-release.js && node dist/src/index.js",
     "start:dev": "node src/index.js",
     "start:bot": "BOT_ENABLED=true node dist/src/index.js",
     "build:release": "node scripts/build-release.js",
