@@ -60,7 +60,8 @@ function menu(prefix, commands, mode) {
   const { date, day } = todayParts();
   const main = catalogueSections['MAIN COMMANDS'].split(/\s+/).filter(Boolean);
   const officialChannel = process.env.CHANNEL_URL || 'https://whatsapp.com/channel/0029Vb8SK8I1HspwdgQJlF1V';
-  return `╭┈〔 𝙸𝙽𝙵𝙾 𝙱𝙾𝚃 〕\n> ┆𖤍╭────↯\n> ┃𖤍│➣ 𝙱𝙾𝚃: ${identity.botName}\n> ┃𖤍│➣ 𝙾𝚆𝙽𝙴𝚁: ${identity.ownerName}\n> ┃𖤍│➣ 𝚅𝙴𝚁𝚂𝙸𝙾𝙽: ${require('../../package.json').version}\n> ┃𖤍│➣ 𝙲𝙾𝙼𝙼𝙰𝙽𝙳𝚂: ${uniqueCommands.length}\n> ┃𖤍│➣ 𝙿𝚁𝙴𝙵𝙸𝚇: ${prefix}\n> ┃𖤍│➣ 𝚃𝙾𝙳𝙰𝚈: ${day}\n> ┃𖤍│➣ 𝙳𝙰𝚃𝙴: ${date}\n> ┃𖤍│➣ ᴜᴘᴛɪᴍᴇ: ${fmtDuration(process.uptime() * 1000)}\n> ┃𖤍│➣ 𝚁𝚄𝙽𝚃𝙸𝙼𝙴: ${process.version}\n> ┃𖤍│➣ 𝙼𝙾𝙳𝙴: 🌍 ${mode === 'private' ? 'Private' : 'Public'}\n> ┆𖤍╰────↯\n> ╰┄┄┄┄┄┄┄┄┄┄┄┄┄〩\n\n${menuSection('MAIN COMMANDS', main, prefix, commands)}\n\n┃𖤍│➣ MENU CATEGORIES\n┠────────────────\n${menuChoices(prefix)}\n\nType ${prefix}all-menu for the complete command list.\n\n📢 OFFICIAL CHANNEL\n${officialChannel}`;
+  const dashboardUrl = process.env.DASHBOARD_URL || 'https://thanxie-dev.vercel.app';
+  return `╭┈〔 𝙸𝙽𝙵𝙾 𝙱𝙾𝚃 〕\n> ┆𖤍╭────↯\n> ┃𖤍│➣ 𝙱𝙾𝚃: ${identity.botName}\n> ┃𖤍│➣ 𝙾𝚆𝙽𝙴𝚁: ${identity.ownerName}\n> ┃𖤍│➣ 𝚅𝙴𝚁𝚂𝙸𝙾𝙽: ${require('../../package.json').version}\n> ┃𖤍│➣ 𝙲𝙾𝙼𝙼𝙰𝙽𝙳𝚂: ${uniqueCommands.length}\n> ┃𖤍│➣ 𝙿𝚁𝙴𝙵𝙸𝚇: ${prefix}\n> ┃𖤍│➣ 𝚃𝙾𝙳𝙰𝚈: ${day}\n> ┃𖤍│➣ 𝙳𝙰𝚃𝙴: ${date}\n> ┃𖤍│➣ ᴜᴘᴛɪᴍᴇ: ${fmtDuration(process.uptime() * 1000)}\n> ┃𖤍│➣ 𝚁𝚄𝙽𝚃𝙸𝙼𝙴: ${process.version}\n> ┃𖤍│➣ 𝙼𝙾𝙳𝙴: 🌍 ${mode === 'private' ? 'Private' : 'Public'}\n> ┆𖤍╰────↯\n> ╰┄┄┄┄┄┄┄┄┄┄┄┄┄〩\n\n${menuSection('MAIN COMMANDS', main, prefix, commands)}\n\n┃𖤍│➣ MENU CATEGORIES\n┠────────────────\n${menuChoices(prefix)}\n\nType ${prefix}all-menu for the complete command list.\n\n🌐 DASHBOARD\n${dashboardUrl}\n\n📢 OFFICIAL CHANNEL\n${officialChannel}`;
 }
 function menuChoices(prefix) {
   return [
