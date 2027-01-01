@@ -451,6 +451,8 @@ app.post('/api/dashboard/vip-members/create', requireAuth, requireOwner, vipMuta
       return res.status(400).json({ error: 'Enter a valid WhatsApp number, code expiry (1–1440 minutes), and VIP duration (1–525600 minutes).' });
     }
     const result = await vipStore.createPasscode(`${number}@s.whatsapp.net`, codeMinutes, sessionMinutes, process.env.OWNER_NUMBER || 'dashboard-owner');
+    const workspace = await getOwnerWorkspace(req.user.id);
+    await recordWorkspaceActivity(req, workspace.id, 'vip.passcode_created', 'vip', number, { codeExpiresAt: result.expiresAt, sessionMinutes });
     res.status(201).json({ number, code: result.code, codeExpiresAt: result.expiresAt, sessionMinutes });
   } catch (error) { logger.error({ err: error }, 'Dashboard VIP passcode creation failed'); res.status(503).json({ error: 'Could not create VIP passcode.' }); }
 });
@@ -459,6 +461,8 @@ app.post('/api/dashboard/vip-members/revoke', requireAuth, requireOwner, vipMuta
     const number = String(req.body?.number || '').replace(/\D/g, '');
     if (number.length < 8 || number.length > 15) return res.status(400).json({ error: 'Enter a valid WhatsApp number.' });
     await vipStore.revoke(`${number}@s.whatsapp.net`);
+    const workspace = await getOwnerWorkspace(req.user.id);
+    await recordWorkspaceActivity(req, workspace.id, 'vip.access_revoked', 'vip', number);
     res.json({ success: true, number });
   } catch (error) { logger.error({ err: error }, 'Dashboard VIP revoke failed'); res.status(503).json({ error: 'Could not revoke VIP access.' }); }
 });
