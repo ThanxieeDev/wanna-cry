@@ -470,7 +470,19 @@ app.post('/api/dashboard/vip-members/revoke', requireAuth, requireOwner, vipMuta
 async function getOwnerWorkspace(userId) {
   const { data: owned, error: ownedError } = await db.from('workspaces').select('id,name,slug,created_by').eq('created_by', userId).order('created_at', { ascending: true }).limit(1).maybeSingle();
   if (ownedError) throw ownedError;
-  if (owned) return owned;
+  if (owned) {
+    const { data: existingMembership, error: existingMembershipError } = await db.from('workspace_members')
+      .select('id,role').eq('workspace_id', owned.id).eq('user_id', userId).maybeSingle();
+    if (existingMembershipError) throw existingMembershipError;
+    if (!existingMembership) {
+      const { error: ownerInsertError } = await db.from('workspace_members').insert({ workspace_id: owned.id, user_id: userId, role: 'owner' });
+      if (ownerInsertError && !String(ownerInsertError.message || '').toLowerCase().includes('duplicate')) throw ownerInsertError;
+    } else if (existingMembership.role !== 'owner') {
+      const { error: ownerRoleError } = await db.from('workspace_members').update({ role: 'owner' }).eq('id', existingMembership.id);
+      if (ownerRoleError) throw ownerRoleError;
+    }
+    return owned;
+  }
   const { data: membership, error: membershipError } = await db.from('workspace_members').select('workspace_id,role').eq('user_id', userId).order('joined_at', { ascending: true }).limit(1).maybeSingle();
   if (membershipError) throw membershipError;
   if (membership?.workspace_id) {
