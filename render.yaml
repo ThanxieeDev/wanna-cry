@@ -13,6 +13,8 @@ services:
         value: 1
       - key: MAX_SESSIONS
         value: 2
+      - key: BOT_SERVER_PROVIDER
+        value: render
       - key: BOT_SERVER_REGION
         value: unknown
       - key: BOT_SERVER_URL
