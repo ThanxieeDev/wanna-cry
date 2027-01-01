@@ -462,6 +462,144 @@ app.post('/api/dashboard/vip-members/revoke', requireAuth, requireOwner, vipMuta
     res.json({ success: true, number });
   } catch (error) { logger.error({ err: error }, 'Dashboard VIP revoke failed'); res.status(503).json({ error: 'Could not revoke VIP access.' }); }
 });
+
+async function getOwnerWorkspace(userId) {
+  const { data: owned, error: ownedError } = await db.from('workspaces').select('id,name,slug,created_by').eq('created_by', userId).order('created_at', { ascending: true }).limit(1).maybeSingle();
+  if (ownedError) throw ownedError;
+  if (owned) return owned;
+  const { data: membership, error: membershipError } = await db.from('workspace_members').select('workspace_id,role').eq('user_id', userId).order('joined_at', { ascending: true }).limit(1).maybeSingle();
+  if (membershipError) throw membershipError;
+  if (membership?.workspace_id) {
+    const { data, error } = await db.from('workspaces').select('id,name,slug,created_by').eq('id', membership.workspace_id).maybeSingle();
+    if (error) throw error;
+    if (data) return data;
+  }
+  const slug = `thanxiee-${String(userId).replace(/-/g, '').slice(0, 12)}`;
+  const { data: created, error: createError } = await db.from('workspaces').insert({ name: 'THANXIEE DEV', slug, created_by: userId, plan: 'free', status: 'active' }).select('id,name,slug,created_by').single();
+  if (createError) throw createError;
+  const { error: memberCreateError } = await db.from('workspace_members').insert({ workspace_id: created.id, user_id: userId, role: 'owner' });
+  if (memberCreateError && !String(memberCreateError.message || '').toLowerCase().includes('duplicate')) throw memberCreateError;
+  return created;
+}
+async function recordWorkspaceActivity(req, workspaceId, action, targetType, targetId, details = {}) {
+  try {
+    const { error } = await db.from('workspace_activity_logs').insert({
+      workspace_id: workspaceId, actor_user_id: req.user.id, action, target_type: targetType,
+      target_id: targetId ? String(targetId) : null, details
+    });
+    if (error) throw error;
+  } catch (error) {
+    logger.warn({ err: error, action }, 'Workspace activity log write failed');
+  }
+}
+app.get('/api/dashboard/members', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const workspace = await getOwnerWorkspace(req.user.id);
+    const { data: memberships, error } = await db.from('workspace_members')
+      .select('id,workspace_id,user_id,role,joined_at').eq('workspace_id', workspace.id)
+      .order('joined_at', { ascending: true }).limit(250);
+    if (error) throw error;
+    const ids = (memberships || []).map(row => row.user_id);
+    const { data: profiles, error: profileError } = ids.length
+      ? await db.from('chat_profiles').select('user_id,display_name,username').in('user_id', ids)
+      : { data: [], error: null };
+    if (profileError) throw profileError;
+    const profileMap = new Map((profiles || []).map(row => [row.user_id, row]));
+    const members = await Promise.all((memberships || []).map(async row => {
+      const { data: authData } = await authVerifier.auth.admin.getUserById(row.user_id);
+      const profile = profileMap.get(row.user_id) || {};
+      return { ...row, email: authData?.user?.email || '', display_name: profile.display_name || authData?.user?.user_metadata?.display_name || 'THANXIEE member', username: profile.username || '' };
+    }));
+    res.json({ workspace, members });
+  } catch (error) {
+    logger.error({ err: error }, 'Workspace member list failed');
+    res.status(503).json({ error: 'Member data is temporarily unavailable. Check the workspace tables and policies.' });
+  }
+});
+app.post('/api/dashboard/members/invite', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const role = String(req.body?.role || 'member');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !['admin', 'member'].includes(role)) {
+      return res.status(400).json({ error: 'Enter a valid email address and choose admin or member.' });
+    }
+    const workspace = await getOwnerWorkspace(req.user.id);
+    const { data: inviteData, error: inviteError } = await authVerifier.auth.admin.inviteUserByEmail(email, {
+      data: { invited_to_workspace: workspace.id, invited_by: req.user.id }
+    });
+    if (inviteError) throw inviteError;
+    const invitedUser = inviteData?.user;
+    if (!invitedUser?.id) throw new Error('The invitation was sent but no user record was returned.');
+    const { error: insertError } = await db.from('workspace_members').insert({
+      workspace_id: workspace.id, user_id: invitedUser.id, role
+    });
+    if (insertError) throw insertError;
+    await recordWorkspaceActivity(req, workspace.id, 'member.invited', 'member', invitedUser.id, { email, role });
+    res.status(201).json({ success: true, member: { user_id: invitedUser.id, email, role } });
+  } catch (error) {
+    logger.warn({ err: error }, 'Workspace member invitation failed');
+    res.status(409).json({ error: error.message || 'Could not invite this member.' });
+  }
+});
+app.patch('/api/dashboard/members/:memberId/role', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const memberId = String(req.params.memberId || '');
+    const role = String(req.body?.role || '');
+    if (!/^[0-9a-f-]{36}$/i.test(memberId) || !['admin', 'member'].includes(role)) return res.status(400).json({ error: 'Choose a valid member and role.' });
+    const workspace = await getOwnerWorkspace(req.user.id);
+    const { data, error } = await db.from('workspace_members').update({ role })
+      .eq('id', memberId).eq('workspace_id', workspace.id).neq('role', 'owner')
+      .select('id,user_id,role').maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Member not found or owner role cannot be changed.' });
+    await recordWorkspaceActivity(req, workspace.id, 'member.role_changed', 'member', data.user_id, { role });
+    res.json({ success: true, member: data });
+  } catch (error) {
+    logger.error({ err: error }, 'Workspace member role update failed');
+    res.status(503).json({ error: 'Could not update this member role.' });
+  }
+});
+app.delete('/api/dashboard/members/:memberId', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const memberId = String(req.params.memberId || '');
+    if (!/^[0-9a-f-]{36}$/i.test(memberId)) return res.status(400).json({ error: 'Invalid member identifier.' });
+    const workspace = await getOwnerWorkspace(req.user.id);
+    const { data, error } = await db.from('workspace_members').delete()
+      .eq('id', memberId).eq('workspace_id', workspace.id).neq('role', 'owner')
+      .select('id,user_id').maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Member not found or owner membership cannot be removed.' });
+    await recordWorkspaceActivity(req, workspace.id, 'member.removed', 'member', data.user_id);
+    res.json({ success: true });
+  } catch (error) {
+    logger.error({ err: error }, 'Workspace member removal failed');
+    res.status(503).json({ error: 'Could not remove this member.' });
+  }
+});
+app.get('/api/dashboard/activity', requireAuth, requireOwner, async (req, res) => {
+  try {
+    const workspace = await getOwnerWorkspace(req.user.id);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 250);
+    const { data, error } = await db.from('workspace_activity_logs')
+      .select('id,actor_user_id,action,target_type,target_id,details,created_at')
+      .eq('workspace_id', workspace.id).order('created_at', { ascending: false }).limit(limit);
+    if (error) throw error;
+    res.json({ events: data || [] });
+  } catch (error) {
+    logger.error({ err: error }, 'Workspace activity list failed');
+    res.status(503).json({ error: 'Activity logs are unavailable. Apply the dashboard activity migration first.' });
+  }
+});
+app.get('/api/dashboard/integrations', requireAuth, requireOwner, async (_req, res) => {
+  res.json({
+    supabase: { configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) },
+    bot: { configured: true, enabled: process.env.BOT_ENABLED === 'true', serverId: serverRegistry.serverId, region: serverRegistry.region },
+    ai: { configured: isAIConfigured(), provider: process.env.AI_PROVIDER || (process.env.GEMINI_API_KEY ? 'gemini' : 'not configured') },
+    media: { configured: Boolean(process.env.MEDIA_PROVIDER_URL || process.env.MEDIA_EXTENDED_PROVIDER_URL) },
+    checkedAt: new Date().toISOString()
+  });
+});
+
 const port = Number(process.env.PORT || 3000);
 const server = app.listen(port, '0.0.0.0', () => logger.info({ port, serverId:serverRegistry.serverId, region:serverRegistry.region }, 'WANNA CRY HTTP service ready'));
 serverRegistry.start(sessionSummary);
