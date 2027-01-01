@@ -1,69 +1,48 @@
 <div align="center">
 
-<img src="assets/readme-banner.gif" alt="WANNA-CRY THANXIEE" width="100%">
+<img src="assets/readme-banner.svg" alt="WANNA-CRY THANXIEE" width="100%">
 
 # WANNA-CRY THANXIEE
 
-**Multi-user WhatsApp bot built with Node.js and Baileys.**
+**Multi-user WhatsApp automation · Node.js · Baileys**
 
-**Developed by THANXIE DEV**
+Built by **THANXIEE DEV**
+
+[Dashboard](https://thanxie-dev.vercel.app) · [Bot source](https://github.com/ThanxieeDev/wanna-cry) · [Support](https://wa.me/263780706629)
+
+<a href="https://wa.me/263780706629"><img src="assets/whatsapp.svg" width="42" height="42" alt="WhatsApp"></a>
+&nbsp;&nbsp;
+<a href="https://github.com/ThanxieeDev"><img src="assets/github.svg" width="42" height="42" alt="GitHub"></a>
 
 </div>
 
-## About
-
-WANNA-CRY THANXIEE is a WhatsApp bot with multi-user pairing, session management, group tools, media utilities and optional AI integrations.
-
-## Stack
-
-<p align="center">
-  <img alt="Node.js" src="https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white">
-  <img alt="WhatsApp" src="https://img.shields.io/badge/WhatsApp-Baileys-25D366?logo=whatsapp&logoColor=white">
-  <img alt="Supabase" src="https://img.shields.io/badge/Supabase-Storage-3FCF8E?logo=supabase&logoColor=white">
-</p>
-
 ## Features
 
-- Multi-user WhatsApp pairing and isolated sessions
-- Group moderation and automation
-- Media, sticker and utility commands
-- Optional AI and external provider integrations
-- Supabase-backed session storage
+- Multi-user WhatsApp pairing with isolated sessions
+- Session persistence and duplicate-host protection
+- Group tools, automation, media and utility commands
+- Dashboard API for pairing, session control and monitoring
+- Supabase-backed authentication and storage
+- Optional AI and external providers
 
-Some features require external services or API credentials.
+## Run
 
-## Setup
-
-**Requirements:** Node.js 22+ and a Supabase project.
+Requires Node.js 22+ and configured Supabase credentials.
 
 ```bash
 npm install
-```
-
-Configure the required environment variables on your machine or hosting provider. Apply `supabase-schema.sql` to your Supabase project.
-
-Run locally:
-
-```bash
 npm run check
 npm test
 npm run start:dev
 ```
 
-## Deployment
+Configure deployment secrets in Render. Never commit `.env`, API keys or WhatsApp credentials.
 
-```bash
-npm run build:release
-npm start
-```
+## Dashboard
 
-Never commit environment files, API keys or WhatsApp session credentials.
+Manage your connected account at **[thanxie-dev.vercel.app](https://thanxie-dev.vercel.app)**.
 
-## Developer
+## Links
 
-**THANXIE DEV**
-
-<p align="center">
-  <a href="https://github.com/ThanxieeDev"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-ThanxieeDev-181717?logo=github&logoColor=white"></a>
-  <a href="https://wa.me/263780706629"><img alt="WhatsApp" src="https://img.shields.io/badge/WhatsApp-Owner-25D366?logo=whatsapp&logoColor=white"></a>
-</p>
+- GitHub: [ThanxieeDev](https://github.com/ThanxieeDev)
+- WhatsApp support: [Chat with THANXIEE DEV](https://wa.me/263780706629)
