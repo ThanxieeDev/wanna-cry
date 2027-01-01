@@ -26,7 +26,7 @@ test('owner server APIs expose registry, history and unhealthy/offline alerts',(
  const source=fs.readFileSync(path.join(root,'src/index.js'),'utf8');
  assert.match(source,/get\('\/api\/dashboard\/servers'/); assert.match(source,/get\('\/api\/dashboard\/servers\/history'/);
  assert.match(source,/get\('\/api\/dashboard\/servers\/alerts'/); assert.match(source,/post\('\/internal\/pairing\/start'/);
- assert.match(source,/serverRegistry\.selectTarget\(\)/);
+ assert.match(source,/serverRegistry\.selectTargets\(\)/); assert.match(source,/trying the next healthy host/);
 });
 
 test('cluster pairing requires a shared secret and constant-time comparison',()=>{
