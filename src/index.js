@@ -164,32 +164,76 @@ function pairingRateLimit(req, res, next) {
 }
 app.post('/api/pairing/start', pairingRateLimit, async (req, res) => {
   try {
-    const phone=normalizePhoneNumber(req.body?.phoneNumber,req.body?.country);
-    let result;
-    const target=await serverRegistry.selectTarget().catch(error=>{logger.warn({err:error},'Server selection unavailable; using this host');return null;});
-    if(target&&target.server_id!==serverRegistry.serverId&&process.env.BOT_CLUSTER_SECRET){
-      const response=await fetch(new URL('/internal/pairing/start',target.base_url),{
-        method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${process.env.BOT_CLUSTER_SECRET}`},
-        body:JSON.stringify({phoneNumber:phone}),signal:AbortSignal.timeout(60_000)
-      });
-      const payload=await response.json().catch(()=>({}));
-      if(!response.ok)throw new Error(payload.error||`Selected server rejected pairing (${response.status}).`);
-      result=payload;
-    }else result=await startPairing(phone);
-    const claimToken=require('node:crypto').randomBytes(32).toString('base64url');
-    const claimHash=require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
-    const prepared=await setSessionClaimToken(result.sessionId,claimHash);
+    const phone = normalizePhoneNumber(req.body?.phoneNumber, req.body?.country);
+    const candidates = (await serverRegistry.selectTargets().catch(error => {
+      logger.warn({ err: error }, 'Server selection unavailable; trying this host');
+      return [];
+    })).filter(candidate => candidate.server_id === serverRegistry.serverId || Boolean(process.env.BOT_CLUSTER_SECRET));
+    let result = null;
+    let selectedTarget = null;
+    let lastError = null;
+
+    // Try healthy hosts in load order. If a host disappears between its
+    // heartbeat and dispatch, move to the next candidate instead of failing
+    // the user's pairing request immediately.
+    for (const candidate of candidates) {
+      try {
+        if (candidate.server_id === serverRegistry.serverId) {
+          result = await startPairing(phone);
+        } else {
+          const response = await fetch(new URL('/internal/pairing/start', candidate.base_url), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.BOT_CLUSTER_SECRET}` },
+            body: JSON.stringify({ phoneNumber: phone }),
+            signal: AbortSignal.timeout(60_000)
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(payload.error || `Selected server rejected pairing (${response.status}).`);
+          result = payload;
+        }
+        selectedTarget = candidate;
+        break;
+      } catch (error) {
+        lastError = error;
+        const capacityFailure = String(error?.message || '').includes('reached its') && String(error?.message || '').includes('capacity');
+        if (candidate.server_id === serverRegistry.serverId && !capacityFailure) throw error;
+        logger.warn({ err: error, serverId: candidate.server_id }, 'Pairing host unavailable; trying the next healthy host');
+      }
+    }
+
+    if (!result) {
+      if (!candidates.length) result = await startPairing(phone);
+      else throw lastError || new Error('No healthy bot server accepted this pairing. Please retry shortly.');
+      selectedTarget = { server_id: serverRegistry.serverId, base_url: serverRegistry.baseUrl };
+    }
+
+    const claimToken = require('node:crypto').randomBytes(32).toString('base64url');
+    const claimHash = require('node:crypto').createHash('sha256').update(claimToken).digest('hex');
+    const prepared = await setSessionClaimToken(result.sessionId, claimHash);
     if (!prepared) {
-      if(target&&target.server_id!==serverRegistry.serverId&&process.env.BOT_CLUSTER_SECRET){
-        await fetch(new URL('/internal/session/stop',target.base_url),{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${process.env.BOT_CLUSTER_SECRET}`},body:JSON.stringify({sessionId:result.sessionId}),signal:AbortSignal.timeout(15_000)}).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Remote pairing cleanup failed'));
-      }else{
-        await stopSession(result.sessionId, true).catch(cleanupError=>logger.error({err:cleanupError,sessionId:result.sessionId},'Unclaimable pairing cleanup failed'));
+      if (selectedTarget?.server_id !== serverRegistry.serverId && selectedTarget?.base_url && process.env.BOT_CLUSTER_SECRET) {
+        await fetch(new URL('/internal/session/stop', selectedTarget.base_url), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.BOT_CLUSTER_SECRET}` },
+          body: JSON.stringify({ sessionId: result.sessionId }),
+          signal: AbortSignal.timeout(15_000)
+        }).catch(cleanupError => logger.error({ err: cleanupError, sessionId: result.sessionId }, 'Remote pairing cleanup failed'));
+      } else {
+        await stopSession(result.sessionId, true).catch(cleanupError => logger.error({ err: cleanupError, sessionId: result.sessionId }, 'Unclaimable pairing cleanup failed'));
       }
       throw new Error('Pairing could not be securely linked to an account. Please retry.');
     }
-    res.status(201).json({sessionId:result.sessionId,pairingCode:result.pairingCode,claimToken,serverId:result.serverId||serverRegistry.serverId,
-      instructions:'Open WhatsApp → Linked devices → Link a device → Link with phone number instead, then enter this code. Sign in to your dashboard to attach this session to your account.'});
-  }catch(error){logger.warn({err:error},'WhatsApp pairing request failed');res.status(409).json({error:error.message||'Could not start pairing. Please retry.'});}
+    res.status(201).json({
+      sessionId: result.sessionId,
+      pairingCode: result.pairingCode,
+      claimToken,
+      serverId: result.serverId || selectedTarget?.server_id || serverRegistry.serverId,
+      instructions: 'Open WhatsApp → Linked devices → Link a device → Link with phone number instead, then enter this code. Sign in to your dashboard to attach this session to your account.'
+    });
+  } catch (error) {
+    logger.warn({ err: error }, 'WhatsApp pairing request failed');
+    res.status(409).json({ error: error.message || 'Could not start pairing. Please retry.' });
+  }
 });
 
 // Authenticated dashboard Chat Centre API. All queries are scoped to the signed-in user.

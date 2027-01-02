@@ -17,6 +17,7 @@ function createServerRegistry({ logger } = {}) {
   const serverId=getServerId();
   const region=String(process.env.BOT_SERVER_REGION||process.env.RENDER_REGION||'unknown').slice(0,80);
   const name=String(process.env.BOT_SERVER_NAME||serverId).slice(0,120);
+  const provider=String(process.env.BOT_SERVER_PROVIDER||(process.env.RENDER_SERVICE_ID?'render':process.env.RAILWAY_PROJECT_ID?'railway':process.env.KOYEB_APP?'koyeb':'custom')).slice(0,60);
   const capacity=Math.max(1,Math.min(Number(process.env.MAX_SESSIONS)||2,50));
   let timer=null,stopping=false,failures=0;
   async function heartbeat(summary={}) {
@@ -24,7 +25,7 @@ function createServerRegistry({ logger } = {}) {
     const cpus=os.cpus()||[],memoryTotal=os.totalmem(),memoryUsed=memoryTotal-os.freemem(),load=os.loadavg?.()[0]||0;
     const payload={server_id:serverId,name,region,base_url:baseUrl||null,status:count>=capacity?'busy':'online',session_count:count,online_sessions:online,session_capacity:capacity,
       cpu_percent:cpus.length?Math.min(100,Math.round(load/cpus.length*1000)/10):null,memory_total_bytes:memoryTotal,memory_used_bytes:memoryUsed,
-      uptime_seconds:Math.floor(process.uptime()),last_seen_at:new Date().toISOString(),metadata:{platform:process.platform,node:process.version,hostname:os.hostname().slice(0,120)}};
+      uptime_seconds:Math.floor(process.uptime()),last_seen_at:new Date().toISOString(),metadata:{provider,platform:process.platform,node:process.version,hostname:os.hostname().slice(0,120)}};
     const {error}=await db.from('bot_servers').upsert(payload,{onConflict:'server_id'});
     if(error)throw new Error('Server registry heartbeat failed: '+error.message);
     const latency=Math.round((performance.now()-start)*10)/10;
@@ -48,10 +49,28 @@ function createServerRegistry({ logger } = {}) {
         can_accept_sessions:!stale&&['online','busy'].includes(row.status)&&Number(row.session_count||0)<Number(row.session_capacity||0)&&Boolean(row.base_url)};
     });
   }
+  async function selectTargets({ excludeIds = [] } = {}) {
+    const excluded=new Set(excludeIds.map(value=>String(value)));
+    const list=(await listServers()).filter(s=>s.can_accept_sessions&&!excluded.has(String(s.server_id)));
+    const ratio=(used,total)=>used!==null&&used!==undefined&&used!==''&&Number.isFinite(Number(used))&&Number(total)>0?Math.max(0,Math.min(1,Number(used)/Number(total))):1;
+    // Session load is the primary signal. CPU, memory pressure and observed
+    // Supabase latency break ties so a nearly saturated host is not selected
+    // merely because it has one fewer connected account.
+    list.sort((a,b)=>{
+      const score=s=>[
+        ratio(s.session_count,s.session_capacity),
+        ratio(s.cpu_percent,100),
+        ratio(s.memory_used_bytes,s.memory_total_bytes),
+        ratio(s.latency_ms,1000)
+      ];
+      const left=score(a),right=score(b);
+      for(let i=0;i<left.length;i++)if(left[i]!==right[i])return left[i]-right[i];
+      return Number(b.available_sessions)-Number(a.available_sessions);
+    });
+    return list;
+  }
   async function selectTarget() {
-    const list=(await listServers()).filter(s=>s.can_accept_sessions);
-    list.sort((a,b)=>Number(a.session_count)/Math.max(1,Number(a.session_capacity))-Number(b.session_count)/Math.max(1,Number(b.session_capacity))||Number(b.available_sessions)-Number(a.available_sessions));
-    return list[0]||null;
+    return (await selectTargets())[0]||null;
   }
   function start(getSummary) {
     if(timer)return;
